@@ -24,5 +24,13 @@ REVOKE EXECUTE ON FUNCTION public.ensure_legacy_annual_grant_for_member()   FROM
 -- Trigger function: fires on project_members UPDATE to keep legacy grant in sync
 REVOKE EXECUTE ON FUNCTION public.sync_legacy_grant_days_allocated()        FROM authenticated;
 
--- Supabase internal utility — never called by application code
-REVOKE EXECUTE ON FUNCTION public.rls_auto_enable()                         FROM authenticated;
+-- Supabase internal utility — never called by application code.
+-- Created by Supabase, not by these migrations: present in production, absent
+-- on a fresh local stack (see 025), so only revoke when it is there.
+DO $$
+BEGIN
+  IF to_regprocedure('public.rls_auto_enable()') IS NOT NULL THEN
+    REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM authenticated;
+  END IF;
+END
+$$;

@@ -11,7 +11,19 @@
 -- ============================================================================
 
 -- Admin / system functions — should never be callable without auth
-REVOKE EXECUTE ON FUNCTION public.rls_auto_enable()                             FROM anon;
+
+-- public.rls_auto_enable() is created by Supabase itself (the event trigger
+-- behind "automatically enable RLS on new tables"), not by these migrations.
+-- It exists in production but not on a fresh local stack, so only revoke
+-- when it is there.
+DO $$
+BEGIN
+  IF to_regprocedure('public.rls_auto_enable()') IS NOT NULL THEN
+    REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM anon;
+  END IF;
+END
+$$;
+
 REVOKE EXECUTE ON FUNCTION public.sync_leave_balance()                          FROM anon;
 REVOKE EXECUTE ON FUNCTION public.sync_legacy_grant_days_allocated()            FROM anon;
 REVOKE EXECUTE ON FUNCTION public.ensure_legacy_annual_grant_for_member()       FROM anon;
