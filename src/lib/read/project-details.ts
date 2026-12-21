@@ -2,6 +2,13 @@ import { assertProjectMember, canUserReviewProject } from '@/lib/projects/member
 import { loadProjectOverviewMetrics } from '@/lib/projects/overview-data';
 import type { AppSupabase } from '@/lib/supabase/app-client';
 
+function monthDay(month: unknown, day: unknown): string | null {
+  const m = Number(month);
+  const d = Number(day);
+  if (!Number.isInteger(m) || !Number.isInteger(d) || m < 1 || d < 1) return null;
+  return `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
 export async function getProjectDetailsForUser(
   supabase: AppSupabase,
   userId: string,
@@ -13,7 +20,7 @@ export async function getProjectDetailsForUser(
   const { data, error } = await supabase
     .from('projects')
     .select(
-      'id, slug, name, description, vacation_threshold_percent, year_reset_date, accrual_date, carry_over_policy, is_archived'
+      'id, slug, name, description, vacation_threshold_percent, year_reset_month, year_reset_day, annual_accrual_month, annual_accrual_day, carry_over_policy, is_archived'
     )
     .eq('id', projectId)
     .maybeSingle();
@@ -29,8 +36,10 @@ export async function getProjectDetailsForUser(
       name: data.name,
       description: data.description,
       vacationThresholdPercent: data.vacation_threshold_percent,
-      yearResetDate: data.year_reset_date,
-      accrualDate: data.accrual_date,
+      /** Month-day (MM-DD) the yearly carry-over / balance reset runs. */
+      yearResetDate: monthDay(data.year_reset_month, data.year_reset_day),
+      /** Month-day (MM-DD) each year's new annual fund opens. */
+      accrualDate: monthDay(data.annual_accrual_month, data.annual_accrual_day),
       carryOverPolicy: data.carry_over_policy,
       isArchived: data.is_archived,
     },
@@ -49,7 +58,7 @@ export async function getProjectMembersForUser(
     .from('project_members')
     .select('role, users(id, name, email)')
     .eq('project_id', projectId)
-    .order('created_at', { ascending: true });
+    .order('joined_at', { ascending: true });
 
   if (error) return { ok: false as const, error: error.message, status: 500 };
 

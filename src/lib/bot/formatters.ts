@@ -36,9 +36,20 @@ export function formatTeamLeave(entries: TeamLeaveRow[], periodLabel?: string) {
 }
 
 export function formatLeaveBalance(balance: LeaveBalanceSummary) {
+  const pending = balance.annualPending > 0 ? `, na čekanju ${balance.annualPending}` : '';
+  const openFunds = (balance.annualFunds ?? []).filter((fund) => !fund.expired);
+  const fundLines =
+    openFunds.length > 1
+      ? openFunds
+          .map((fund) => {
+            const until = fund.bookableUntil ? ` (do ${fund.bookableUntil})` : '';
+            return `\n  • ${fund.label}: ${fund.remaining} od ${fund.total}${until}`;
+          })
+          .join('')
+      : '';
   return (
     `Stanje odsustva:\n` +
-    `Godišnji: ${balance.annualRemaining} preostalo od ${balance.annualTotal} (iskorišteno ${balance.annualUsed})\n` +
+    `Godišnji: ${balance.annualRemaining} preostalo od ${balance.annualTotal} (iskorišteno ${balance.annualUsed}${pending})${fundLines}\n` +
     `Bolovanje: ${balance.sickRemaining} preostalo od ${balance.sickTotal} (iskorišteno ${balance.sickUsed})\n` +
     `Vjerski: ${balance.religiousRemaining} preostalo od ${balance.religiousTotal} (iskorišteno ${balance.religiousUsed})`
   );

@@ -51,7 +51,8 @@ const READ_TOOL_TEXT = {
   },
   get_leave_balance: {
     title: 'My leave balance',
-    description: 'Your remaining annual, sick and religious leave days, per project and annual fund.',
+    description:
+      'Your leave balance. Annual leave is counted per annual fund (annualFunds: total, used, pending, remaining, bookableUntil); the annual totals only include funds that have not expired. Sick and religious leave: total, used, remaining.',
   },
   list_my_requests: {
     title: 'My leave requests',
