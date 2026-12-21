@@ -6,6 +6,7 @@
 import { TOOL_DEFINITIONS } from '@/lib/bot/tools/definitions';
 import type { ToolTier } from '@/lib/bot/user-context';
 import { validateToolArgs, type ObjectSchema } from './validate-args';
+import { toolUiMeta } from './widgets';
 
 export type McpToolAnnotations = {
   title?: string;
@@ -21,10 +22,14 @@ export type McpTool = {
   description: string;
   inputSchema: ObjectSchema & { type: 'object' };
   annotations?: McpToolAnnotations;
+  /** MCP Apps: `_meta.ui.resourceUri` points hosts that support it at the tool's widget. */
+  _meta?: Record<string, unknown>;
 };
 
 export type McpToolResult = {
   content: Array<{ type: 'text'; text: string }>;
+  /** Data for the tool's widget (MCP Apps hosts don't add it to the model's context). */
+  structuredContent?: Record<string, unknown>;
   isError?: boolean;
 };
 
@@ -277,7 +282,10 @@ export function specsForTiers(tiers: Set<ToolTier>): McpToolSpec[] {
 }
 
 export function describeTool({ name, title, description, inputSchema, annotations }: McpToolSpec): McpTool {
-  return { name, title, description, inputSchema, annotations };
+  const meta = toolUiMeta(name);
+  return meta
+    ? { name, title, description, inputSchema, annotations, _meta: meta }
+    : { name, title, description, inputSchema, annotations };
 }
 
 function isFailure(result: unknown): result is { ok?: false; error?: unknown } {
@@ -299,7 +307,9 @@ function textResult(value: unknown, isError = false): McpToolResult {
 export async function runToolSafely(
   spec: McpToolSpec,
   run: (args: Record<string, unknown>) => Promise<unknown>,
-  rawArgs: unknown
+  rawArgs: unknown,
+  /** Builds `structuredContent` for a widget from a successful result. */
+  structured?: (args: Record<string, unknown>, result: unknown) => Record<string, unknown> | undefined
 ): Promise<McpToolResult> {
   const validation = validateToolArgs(spec.inputSchema, rawArgs);
   if (!validation.ok) {
@@ -311,7 +321,9 @@ export async function runToolSafely(
     if (isFailure(result)) {
       return textResult(typeof result.error === 'string' ? result.error : 'The action failed.', true);
     }
-    return textResult(result);
+    const output = textResult(result);
+    const structuredContent = structured?.(validation.args, result);
+    return structuredContent ? { ...output, structuredContent } : output;
   } catch (error) {
     console.error(`[mcp] tool ${spec.name} failed`, error);
     return textResult(`${spec.name} failed on the server. Try again, or use the web app.`, true);

@@ -25,6 +25,7 @@ import {
   type McpToolSpec,
   type ReadToolName,
 } from './catalog';
+import { WIDGET_FOR_TOOL, widgetStructuredContent } from './widgets';
 
 type Runner = (ctx: BotToolContext, args: Record<string, unknown>) => Promise<unknown>;
 
@@ -131,10 +132,15 @@ export async function callAllowedTool(
   allowed: McpToolSpec[],
   ctx: BotToolContext,
   name: string,
-  rawArgs: unknown
+  rawArgs: unknown,
+  options: { appUrl?: string | null } = {}
 ): Promise<McpToolResult | null> {
   const spec = allowed.find((entry) => entry.name === name);
   if (!spec) return null;
   const runner = RUNNERS[spec.name as McpToolName];
-  return runToolSafely(spec, (args) => runner(ctx, args), rawArgs);
+  const structured = WIDGET_FOR_TOOL[spec.name]
+    ? (args: Record<string, unknown>, result: unknown) =>
+        widgetStructuredContent(spec.name, args, result, { appUrl: options.appUrl })
+    : undefined;
+  return runToolSafely(spec, (args) => runner(ctx, args), rawArgs, structured);
 }

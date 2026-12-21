@@ -1,9 +1,11 @@
 /**
  * Minimal, stateless MCP server over Streamable HTTP: every POST carries JSON-RPC and gets a
- * plain JSON response (no SSE stream, no session id). That covers everything a tools-only
- * server needs: initialize, ping, tools/list and tools/call.
+ * plain JSON response (no SSE stream, no session id). It serves initialize, ping, tools/list,
+ * tools/call, and the read-only widget resources of the MCP Apps extension (resources/list,
+ * resources/read).
  */
 import type { McpTool, McpToolResult } from './catalog';
+import { listWidgetResources, MCP_APPS_EXTENSION, readWidgetResource } from './widgets';
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
 export const DEFAULT_PROTOCOL_VERSION = '2025-06-18';
@@ -25,6 +27,7 @@ export const JSON_RPC_ERRORS = {
   methodNotFound: -32601,
   invalidParams: -32602,
   internalError: -32603,
+  resourceNotFound: -32002,
 } as const;
 
 type JsonRpcId = string | number | null;
@@ -82,7 +85,11 @@ async function handleMessage(message: unknown, deps: McpHandlerDeps): Promise<Js
           id,
           result: {
             protocolVersion: negotiateVersion(params.protocolVersion),
-            capabilities: { tools: { listChanged: false } },
+            capabilities: {
+              tools: { listChanged: false },
+              resources: { listChanged: false },
+              extensions: { [MCP_APPS_EXTENSION]: {} },
+            },
             serverInfo: SERVER_INFO,
             instructions: SERVER_INSTRUCTIONS,
           },
@@ -103,6 +110,20 @@ async function handleMessage(message: unknown, deps: McpHandlerDeps): Promise<Js
           return errorResponse(id, JSON_RPC_ERRORS.invalidParams, `Unknown tool: ${params.name}`);
         }
         return { jsonrpc: '2.0', id, result };
+      }
+
+      case 'resources/list':
+        return { jsonrpc: '2.0', id, result: { resources: listWidgetResources() } };
+
+      case 'resources/templates/list':
+        return { jsonrpc: '2.0', id, result: { resourceTemplates: [] } };
+
+      case 'resources/read': {
+        const resource = typeof params.uri === 'string' ? readWidgetResource(params.uri) : null;
+        if (!resource) {
+          return errorResponse(id, JSON_RPC_ERRORS.resourceNotFound, `Resource not found: ${String(params.uri)}`);
+        }
+        return { jsonrpc: '2.0', id, result: { contents: [resource] } };
       }
 
       default:

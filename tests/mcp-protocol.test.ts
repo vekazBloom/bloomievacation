@@ -28,7 +28,11 @@ test('initialize echoes a supported protocol version and advertises tools', asyn
   const body = res.body as any;
   assert.equal(body.id, 1);
   assert.equal(body.result.protocolVersion, '2025-03-26');
-  assert.deepEqual(body.result.capabilities, { tools: { listChanged: false } });
+  assert.deepEqual(body.result.capabilities, {
+    tools: { listChanged: false },
+    resources: { listChanged: false },
+    extensions: { 'io.modelcontextprotocol/ui': {} },
+  });
   assert.equal(body.result.serverInfo.name, 'bloomievacation');
 });
 
@@ -75,7 +79,7 @@ test('unknown tools and methods are JSON-RPC errors', async () => {
   const missingName = await handleMcpPayload({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: {} }, deps);
   assert.equal((missingName.body as any).error.code, JSON_RPC_ERRORS.invalidParams);
 
-  const method = await handleMcpPayload({ jsonrpc: '2.0', id: 8, method: 'resources/list' }, deps);
+  const method = await handleMcpPayload({ jsonrpc: '2.0', id: 8, method: 'prompts/list' }, deps);
   assert.equal((method.body as any).error.code, JSON_RPC_ERRORS.methodNotFound);
 });
 

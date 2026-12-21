@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { buildBotToolContext } from '@/lib/bot/tools';
 import { getUserBotCapabilities } from '@/lib/bot/user-context';
 import { authenticateApiToken } from '@/lib/mcp/auth';
+import { getAppUrl } from '@/lib/email/app-url';
 import { handleMcpPayload, JSON_RPC_ERRORS } from '@/lib/mcp/protocol';
 import { describeTool, type McpToolSpec } from '@/lib/mcp/catalog';
 import { allowedToolSpecs, callAllowedTool } from '@/lib/mcp/tools';
@@ -78,7 +79,8 @@ export async function POST(request: NextRequest) {
 
   const result = await handleMcpPayload(payload, {
     listTools: async () => (await getAllowedTools()).map(describeTool),
-    callTool: async (name, args) => callAllowedTool(await getAllowedTools(), ctx, name, args),
+    callTool: async (name, args) =>
+      callAllowedTool(await getAllowedTools(), ctx, name, args, { appUrl: getAppUrl() }),
   });
 
   if (result.status === 202) return new NextResponse(null, { status: 202 });
