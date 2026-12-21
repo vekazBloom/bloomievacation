@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { buildBotToolContext } from '@/lib/bot/tools';
 import { getUserBotCapabilities } from '@/lib/bot/user-context';
 import { authenticateMcpRequest } from '@/lib/mcp/auth';
+import { isAllowedMcpOrigin, mcpCorsHeaders } from '@/lib/mcp/origin';
 import { getAppUrl } from '@/lib/email/app-url';
 import { handleMcpPayload, JSON_RPC_ERRORS } from '@/lib/mcp/protocol';
 import { describeTool, type McpToolSpec } from '@/lib/mcp/catalog';
@@ -19,27 +20,8 @@ function jsonRpcError(status: number, code: number, message: string, headers?: H
   return NextResponse.json({ jsonrpc: '2.0', id: null, error: { code, message } }, { status, headers });
 }
 
-/**
- * Browsers always send Origin; MCP clients (Claude Code, mcp-remote) don't. Refusing foreign
- * origins stops a web page from driving this endpoint with a token it somehow got hold of.
- */
-function isAllowedOrigin(request: NextRequest) {
-  const origin = request.headers.get('origin');
-  if (!origin) return true;
-  const allowed = new Set([request.nextUrl.origin]);
-  for (const configured of [process.env.NEXT_PUBLIC_APP_URL, process.env.APP_URL]) {
-    if (!configured) continue;
-    try {
-      allowed.add(new URL(configured).origin);
-    } catch {
-      // ignore malformed env values
-    }
-  }
-  return allowed.has(origin);
-}
-
-export async function POST(request: NextRequest) {
-  if (!isAllowedOrigin(request)) {
+async function handlePost(request: NextRequest) {
+  if (!isAllowedMcpOrigin(request.headers.get('origin'), request.nextUrl.origin)) {
     return jsonRpcError(403, JSON_RPC_ERRORS.invalidRequest, 'Origin not allowed.');
   }
 
@@ -93,9 +75,25 @@ export async function POST(request: NextRequest) {
   return NextResponse.json(result.body, { status: result.status });
 }
 
-function methodNotAllowed() {
+function withCors(request: NextRequest, response: NextResponse) {
+  for (const [key, value] of Object.entries(mcpCorsHeaders(request.headers.get('origin'), request.nextUrl.origin))) {
+    response.headers.set(key, value);
+  }
+  return response;
+}
+
+export async function POST(request: NextRequest) {
+  return withCors(request, await handlePost(request));
+}
+
+/** CORS preflight for browser-based clients on an allowed origin. */
+export function OPTIONS(request: NextRequest) {
+  return withCors(request, new NextResponse(null, { status: 204, headers: { Allow: 'POST, OPTIONS' } }));
+}
+
+function methodNotAllowed(request: NextRequest) {
   // No server-initiated stream: this server only answers POSTed JSON-RPC.
-  return new NextResponse(null, { status: 405, headers: { Allow: 'POST' } });
+  return withCors(request, new NextResponse(null, { status: 405, headers: { Allow: 'POST' } }));
 }
 
 export const GET = methodNotAllowed;
