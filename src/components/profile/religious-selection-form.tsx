@@ -152,7 +152,7 @@ export function ReligiousSelectionForm({
             />
           </div>
           <div className="flex items-end">
-            <Button type="button" onClick={addCustomHoliday} disabled={isAddingCustom}>
+            <Button type="button" onClick={addCustomHoliday} loading={isAddingCustom}>
               Add custom holiday
             </Button>
           </div>
@@ -205,7 +205,7 @@ export function ReligiousSelectionForm({
         </div>
       </div>
 
-      <Button type="button" onClick={saveSelections} disabled={isSaving}>
+      <Button type="button" onClick={saveSelections} loading={isSaving}>
         Save {year} selections
       </Button>
     </div>

@@ -1,13 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { createClient } from '@/lib/supabase/client';
+import { usePendingAction } from '@/hooks/use-pending-action';
 import { fundSourceShortLabel } from '@/lib/leave/fund-period-label';
 import { formatDateRange } from '@/lib/utils';
 import {
@@ -65,7 +65,7 @@ export function LeaveRequestsPanel({
   projectSlug?: string;
   currentUserId?: string;
 }) {
-  const router = useRouter();
+  const { run, isPending, isPendingPrefix, busy } = usePendingAction();
   const supabase = useMemo(() => createClient(), []);
 
   const [rejectingId, setRejectingId] = useState<string | null>(null);
@@ -291,29 +291,66 @@ export function LeaveRequestsPanel({
     return [{ grantId: annualFundGrantId, workingDays }];
   }
 
-  async function updateRequest(
+  function updateRequest(
     id: string,
+    kind: 'decision' | 'edit' | 'cancel',
     payload: Record<string, unknown>,
     successMessage: string
   ) {
-    const response = await fetch(`/api/leave-requests/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+    return run(`${id}:${kind}`, async () => {
+      const response = await fetch(`/api/leave-requests/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(body.error || 'Failed to update request');
+        return false;
+      }
+      toast.success(successMessage);
+      closeDecisionEditor();
+      setEditingId(null);
     });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) return toast.error(body.error || 'Failed to update request');
-    toast.success(successMessage);
-    closeDecisionEditor();
-    setEditingId(null);
-    router.refresh();
   }
 
-  async function openAttachment(id: string) {
-    const response = await fetch(`/api/leave-requests/${id}/attachment`);
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) return toast.error(payload.error || 'Failed to open attachment');
-    window.open(payload.url, '_blank', 'noopener,noreferrer');
+  function cancelRequest(request: any) {
+    const message =
+      request.status === 'approved'
+        ? `Cancel your approved ${request.type} leave (${formatDateRange(request.start_date, request.end_date)})? The days go back to your balance.`
+        : `Withdraw this ${request.type} leave request (${formatDateRange(request.start_date, request.end_date)})?`;
+    if (!window.confirm(message)) return;
+    void updateRequest(request.id, 'cancel', { action: 'cancel' }, 'Request cancelled');
+  }
+
+  function openAttachment(id: string) {
+    if (busy) return;
+    // Open the tab synchronously so popup blockers allow it, then point it at the signed URL.
+    const tab = window.open('', '_blank');
+    return run(
+      `${id}:attachment`,
+      async () => {
+        try {
+          const response = await fetch(`/api/leave-requests/${id}/attachment`);
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || !payload.url) {
+            tab?.close();
+            toast.error(payload.error || 'Failed to open attachment');
+            return false;
+          }
+          if (tab) {
+            tab.opener = null;
+            tab.location.href = payload.url;
+          } else {
+            window.open(payload.url, '_blank', 'noopener,noreferrer');
+          }
+        } catch (error) {
+          tab?.close();
+          throw error;
+        }
+      },
+      { refresh: false }
+    );
   }
 
   function startEditing(request: any) {
@@ -368,9 +405,14 @@ export function LeaveRequestsPanel({
             const effectiveWorkingDays =
               datesEdited && previewDays != null ? previewDays : storedWorkingDays;
             const employeeName = request.users?.name || 'the employee';
+            const rowBusy = isPendingPrefix(`${request.id}:`) && !isPending(`${request.id}:attachment`);
 
             return (
-              <div key={request.id} className="space-y-3 px-6 py-4">
+              <div
+                key={request.id}
+                aria-busy={rowBusy || undefined}
+                className={`space-y-3 px-6 py-4 transition-opacity ${rowBusy ? 'opacity-70' : ''}`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     {profileHref ? (
@@ -410,7 +452,8 @@ export function LeaveRequestsPanel({
                         size="sm"
                         variant="link"
                         className="h-auto px-0"
-                        onClick={() => openAttachment(request.id)}
+                        loading={isPending(`${request.id}:attachment`)}
+                        onClick={() => void openAttachment(request.id)}
                       >
                         View attachment
                       </Button>
@@ -424,6 +467,7 @@ export function LeaveRequestsPanel({
                       <>
                         <Button
                           size="sm"
+                          disabled={rowBusy}
                           onClick={() => {
                             setDecisionAction('approve');
                             setDecisionNote('');
@@ -435,6 +479,7 @@ export function LeaveRequestsPanel({
                         <Button
                           size="sm"
                           variant="outline"
+                          disabled={rowBusy}
                           onClick={() => {
                             setDecisionAction('reject');
                             setDecisionNote('');
@@ -449,13 +494,19 @@ export function LeaveRequestsPanel({
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={rowBusy}
                         onClick={() => openDecisionEditor(request)}
                       >
                         Edit decision
                       </Button>
                     ) : null}
                     {canEdit && !isEditing ? (
-                      <Button size="sm" variant="outline" onClick={() => startEditing(request)}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={rowBusy}
+                        onClick={() => startEditing(request)}
+                      >
                         Edit
                       </Button>
                     ) : null}
@@ -463,7 +514,9 @@ export function LeaveRequestsPanel({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => updateRequest(request.id, { action: 'cancel' }, 'Request cancelled')}
+                        disabled={busy && !isPending(`${request.id}:cancel`)}
+                        loading={isPending(`${request.id}:cancel`)}
+                        onClick={() => cancelRequest(request)}
                       >
                         Cancel
                       </Button>
@@ -631,7 +684,8 @@ export function LeaveRequestsPanel({
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={datesEdited && (previewLoading || previewDays == null)}
+                        disabled={busy || (datesEdited && (previewLoading || previewDays == null))}
+                        loading={isPending(`${request.id}:decision`)}
                         onClick={() => {
                           if (datesEdited && previewError) {
                             toast.error(previewError);
@@ -662,6 +716,7 @@ export function LeaveRequestsPanel({
                           }
                           void updateRequest(
                             request.id,
+                            'decision',
                             payload,
                             datesEdited && request.status === 'approved' && decisionAction === 'approve'
                               ? 'Dates updated'
@@ -673,7 +728,12 @@ export function LeaveRequestsPanel({
                       >
                         Save decision
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={closeDecisionEditor}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={isPending(`${request.id}:decision`)}
+                        onClick={closeDecisionEditor}
+                      >
                         Cancel
                       </Button>
                     </div>
@@ -718,9 +778,12 @@ export function LeaveRequestsPanel({
                     <div className="flex gap-2 md:col-span-2">
                       <Button
                         size="sm"
+                        loading={isPending(`${request.id}:edit`)}
+                        disabled={busy}
                         onClick={() =>
-                          updateRequest(
+                          void updateRequest(
                             request.id,
+                            'edit',
                             {
                               startDate: editStartDate,
                               endDate: editEndDate,
@@ -732,7 +795,12 @@ export function LeaveRequestsPanel({
                       >
                         Save changes
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={isPending(`${request.id}:edit`)}
+                        onClick={() => setEditingId(null)}
+                      >
                         Cancel
                       </Button>
                     </div>

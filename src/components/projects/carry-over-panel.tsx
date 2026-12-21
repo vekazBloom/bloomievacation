@@ -1,8 +1,8 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { usePendingAction } from '@/hooks/use-pending-action';
 
 export function CarryOverPanel({
   projectId,
@@ -13,18 +13,28 @@ export function CarryOverPanel({
   year: number;
   remainingDays: number;
 }) {
-  const router = useRouter();
+  const { run, isPending, busy } = usePendingAction();
 
-  async function decide(decision: 'transferred' | 'lost') {
-    const response = await fetch('/api/carry-over', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectId, year, decision }),
+  function decide(decision: 'transferred' | 'lost') {
+    if (
+      decision === 'lost' &&
+      !window.confirm(`Give up your ${remainingDays} remaining annual day(s) from ${year}? This cannot be undone.`)
+    ) {
+      return;
+    }
+    void run(decision, async () => {
+      const response = await fetch('/api/carry-over', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId, year, decision }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(payload.error || 'Failed to save decision');
+        return false;
+      }
+      toast.success(`Carry-over marked as ${decision}`);
     });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) return toast.error(payload.error || 'Failed to save decision');
-    toast.success(`Carry-over marked as ${decision}`);
-    router.refresh();
   }
 
   return (
@@ -34,10 +44,23 @@ export function CarryOverPanel({
         You still have {remainingDays} annual day(s) remaining for {year}. Choose what should happen.
       </p>
       <div className="mt-3 flex gap-2">
-        <Button type="button" size="sm" onClick={() => decide('transferred')}>
+        <Button
+          type="button"
+          size="sm"
+          disabled={busy}
+          loading={isPending('transferred')}
+          onClick={() => decide('transferred')}
+        >
           Transfer
         </Button>
-        <Button type="button" size="sm" variant="outline" onClick={() => decide('lost')}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          loading={isPending('lost')}
+          onClick={() => decide('lost')}
+        >
           Lose remaining
         </Button>
       </div>

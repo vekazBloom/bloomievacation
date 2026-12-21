@@ -293,16 +293,26 @@ export function LeaveRequestForm({
       body.annualAllocations = [{ grantId: selectedGrantId, workingDays: preview.workingDays }];
     }
 
-    const response = await fetch('/api/leave-requests', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+    let response: Response;
+    try {
+      response = await fetch('/api/leave-requests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      setIsSubmitting(false);
+      return toast.error('Network error. Check your connection and try again.');
+    }
     const payload = await response.json().catch(() => ({}));
-    setIsSubmitting(false);
 
-    if (!response.ok) return toast.error(payload.error || 'Failed to submit request');
+    if (!response.ok) {
+      setIsSubmitting(false);
+      return toast.error(payload.error || 'Failed to submit request');
+    }
     toast.success('Leave request submitted');
+    // Stay in the submitting state until the requests page replaces this form,
+    // so a second click can't create a duplicate request.
     router.push(projectPath(projectSlug, 'requests'));
     router.refresh();
   }
@@ -504,8 +514,8 @@ export function LeaveRequestForm({
         </div>
       ) : null}
 
-      <Button type="submit" disabled={isSubmitting}>
-        Submit request
+      <Button type="submit" loading={isSubmitting}>
+        {isSubmitting ? 'Submitting…' : 'Submit request'}
       </Button>
     </form>
   );

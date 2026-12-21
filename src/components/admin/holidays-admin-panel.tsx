@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { usePendingAction } from '@/hooks/use-pending-action';
 
 type NationalHoliday = {
   id: string;
@@ -41,6 +42,7 @@ function NationalHolidayRow({ holiday }: { holiday: NationalHoliday }) {
   const [description, setDescription] = useState(holiday.description || '');
   const [isRecurring, setIsRecurring] = useState(holiday.is_recurring);
   const [isSaving, setIsSaving] = useState(false);
+  const deletion = usePendingAction();
 
   async function saveHoliday() {
     setIsSaving(true);
@@ -62,11 +64,16 @@ function NationalHolidayRow({ holiday }: { holiday: NationalHoliday }) {
     router.refresh();
   }
 
-  async function deleteHoliday() {
-    const response = await fetch(`/api/admin/national-holidays/${holiday.id}`, { method: 'DELETE' });
-    if (!response.ok) return toast.error('Failed to delete holiday');
-    toast.success('National holiday removed');
-    router.refresh();
+  function deleteHoliday() {
+    if (!window.confirm(`Delete "${holiday.name}" (${holiday.date})?`)) return;
+    void deletion.run('delete', async () => {
+      const response = await fetch(`/api/admin/national-holidays/${holiday.id}`, { method: 'DELETE' });
+      if (!response.ok) {
+        toast.error('Failed to delete holiday');
+        return false;
+      }
+      toast.success('National holiday removed');
+    });
   }
 
   if (!isEditing) {
@@ -84,7 +91,13 @@ function NationalHolidayRow({ holiday }: { holiday: NationalHoliday }) {
           <Button type="button" size="sm" variant="outline" onClick={() => setIsEditing(true)}>
             Edit
           </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={deleteHoliday}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            loading={deletion.isPending('delete')}
+            onClick={deleteHoliday}
+          >
             Delete
           </Button>
         </div>
@@ -113,7 +126,7 @@ function NationalHolidayRow({ holiday }: { holiday: NationalHoliday }) {
         Recurring every year
       </label>
       <div className="flex items-center gap-2">
-        <Button type="button" size="sm" onClick={saveHoliday} disabled={isSaving}>
+        <Button type="button" size="sm" onClick={saveHoliday} loading={isSaving}>
           Save
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={() => setIsEditing(false)}>
@@ -133,6 +146,7 @@ function ReligiousHolidayRow({ holiday }: { holiday: ReligiousHoliday }) {
   const [description, setDescription] = useState(holiday.description || '');
   const [isRecurring, setIsRecurring] = useState(holiday.is_recurring);
   const [isSaving, setIsSaving] = useState(false);
+  const deletion = usePendingAction();
 
   async function saveHoliday() {
     setIsSaving(true);
@@ -155,11 +169,16 @@ function ReligiousHolidayRow({ holiday }: { holiday: ReligiousHoliday }) {
     router.refresh();
   }
 
-  async function deleteHoliday() {
-    const response = await fetch(`/api/admin/religious-holidays/${holiday.id}`, { method: 'DELETE' });
-    if (!response.ok) return toast.error('Failed to delete holiday');
-    toast.success('Religious holiday removed');
-    router.refresh();
+  function deleteHoliday() {
+    if (!window.confirm(`Delete "${holiday.name}" (${holiday.date})?`)) return;
+    void deletion.run('delete', async () => {
+      const response = await fetch(`/api/admin/religious-holidays/${holiday.id}`, { method: 'DELETE' });
+      if (!response.ok) {
+        toast.error('Failed to delete holiday');
+        return false;
+      }
+      toast.success('Religious holiday removed');
+    });
   }
 
   if (!isEditing) {
@@ -177,7 +196,13 @@ function ReligiousHolidayRow({ holiday }: { holiday: ReligiousHoliday }) {
           <Button type="button" size="sm" variant="outline" onClick={() => setIsEditing(true)}>
             Edit
           </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={deleteHoliday}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            loading={deletion.isPending('delete')}
+            onClick={deleteHoliday}
+          >
             Delete
           </Button>
         </div>
@@ -217,7 +242,7 @@ function ReligiousHolidayRow({ holiday }: { holiday: ReligiousHoliday }) {
         Recurring every year
       </label>
       <div className="flex items-center gap-2">
-        <Button type="button" size="sm" onClick={saveHoliday} disabled={isSaving}>
+        <Button type="button" size="sm" onClick={saveHoliday} loading={isSaving}>
           Save
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={() => setIsEditing(false)}>
@@ -235,7 +260,6 @@ export function HolidaysAdminPanel({
   nationalHolidays: NationalHoliday[];
   religiousHolidays: ReligiousHoliday[];
 }) {
-  const router = useRouter();
   const [nationalName, setNationalName] = useState('');
   const [nationalDate, setNationalDate] = useState('');
   const [nationalDescription, setNationalDescription] = useState('');
@@ -243,46 +267,55 @@ export function HolidaysAdminPanel({
   const [religiousDate, setReligiousDate] = useState('');
   const [religiousCategory, setReligiousCategory] = useState('islam');
   const [religiousDescription, setReligiousDescription] = useState('');
+  const creation = usePendingAction();
 
-  async function createNationalHoliday() {
-    const response = await fetch('/api/admin/national-holidays', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: nationalName,
-        date: nationalDate,
-        description: nationalDescription || null,
-        is_recurring: true,
-      }),
+  function createNationalHoliday() {
+    void creation.run('national', async () => {
+      const response = await fetch('/api/admin/national-holidays', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: nationalName,
+          date: nationalDate,
+          description: nationalDescription || null,
+          is_recurring: true,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(payload.error || 'Failed to create holiday');
+        return false;
+      }
+      toast.success('National holiday added');
+      setNationalName('');
+      setNationalDate('');
+      setNationalDescription('');
     });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) return toast.error(payload.error || 'Failed to create holiday');
-    toast.success('National holiday added');
-    setNationalName('');
-    setNationalDate('');
-    setNationalDescription('');
-    router.refresh();
   }
 
-  async function createReligiousHoliday() {
-    const response = await fetch('/api/admin/religious-holidays', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: religiousName,
-        date: religiousDate,
-        category: religiousCategory,
-        description: religiousDescription || null,
-        is_recurring: true,
-      }),
+  function createReligiousHoliday() {
+    void creation.run('religious', async () => {
+      const response = await fetch('/api/admin/religious-holidays', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: religiousName,
+          date: religiousDate,
+          category: religiousCategory,
+          description: religiousDescription || null,
+          is_recurring: true,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(payload.error || 'Failed to create holiday');
+        return false;
+      }
+      toast.success('Religious holiday added');
+      setReligiousName('');
+      setReligiousDate('');
+      setReligiousDescription('');
     });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) return toast.error(payload.error || 'Failed to create holiday');
-    toast.success('Religious holiday added');
-    setReligiousName('');
-    setReligiousDate('');
-    setReligiousDescription('');
-    router.refresh();
   }
 
   return (
@@ -292,7 +325,14 @@ export function HolidaysAdminPanel({
         <div className="grid gap-3 md:grid-cols-[1fr_180px_auto]">
           <Input value={nationalName} onChange={(e) => setNationalName(e.target.value)} placeholder="Holiday name" />
           <Input type="date" value={nationalDate} onChange={(e) => setNationalDate(e.target.value)} />
-          <Button type="button" onClick={createNationalHoliday}>Add</Button>
+          <Button
+            type="button"
+            loading={creation.isPending('national')}
+            disabled={!nationalName.trim() || !nationalDate}
+            onClick={createNationalHoliday}
+          >
+            Add
+          </Button>
         </div>
         <Input
           value={nationalDescription}
@@ -323,7 +363,14 @@ export function HolidaysAdminPanel({
               </option>
             ))}
           </select>
-          <Button type="button" onClick={createReligiousHoliday}>Add</Button>
+          <Button
+            type="button"
+            loading={creation.isPending('religious')}
+            disabled={!religiousName.trim() || !religiousDate}
+            onClick={createReligiousHoliday}
+          >
+            Add
+          </Button>
         </div>
         <Input
           value={religiousDescription}

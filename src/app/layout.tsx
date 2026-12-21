@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Inter, Fraunces } from 'next/font/google';
 import { Toaster } from 'sonner';
+import { NavigationProgress } from '@/components/layout/navigation-progress';
 import 'react-day-picker/dist/style.css';
 import './globals.css';
 
@@ -38,6 +39,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${inter.variable} ${fraunces.variable}`}>
       <body className="min-h-screen bg-background font-sans">
+        <NavigationProgress />
         {children}
         <Toaster
           position="top-right"
