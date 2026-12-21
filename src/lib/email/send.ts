@@ -3,6 +3,7 @@ import { InviteReceivedEmail } from '../../../emails/invite-received';
 import { ProjectAddedEmail } from '../../../emails/project-added';
 import { ReligiousHolidayLoggedEmail } from '../../../emails/religious-holiday-logged';
 import { RequestApprovedEmail } from '../../../emails/request-approved';
+import { RequestCancelledEmail } from '../../../emails/request-cancelled';
 import { RequestDatesChangedEmail } from '../../../emails/request-dates-changed';
 import { RequestEditedEmail } from '../../../emails/request-edited';
 import { RequestRejectedEmail } from '../../../emails/request-rejected';
@@ -160,6 +161,46 @@ export async function sendRequestEditedEmail(params: {
       startDate: formatEmailDate(params.startDate),
       endDate: formatEmailDate(params.endDate),
       requestUrl: absoluteAppUrl(projectPath(params.projectSlug, 'requests', params.requestId)),
+    }),
+  });
+}
+
+export async function sendRequestCancelledEmail(params: {
+  to: string;
+  recipientName: string;
+  employeeName: string;
+  cancelledByName: string;
+  cancelledByEmployee: boolean;
+  toEmployee: boolean;
+  projectName: string;
+  leaveType: string;
+  startDate: string;
+  endDate: string;
+  workingDays: number;
+  wasApproved: boolean;
+  projectSlug: string;
+}) {
+  const subject = params.toEmployee
+    ? `Your leave in ${params.projectName} was cancelled`
+    : params.wasApproved
+      ? `${params.employeeName} cancelled approved leave in ${params.projectName}`
+      : `${params.employeeName} withdrew a leave request in ${params.projectName}`;
+  return sendEmail({
+    to: params.to,
+    subject,
+    react: RequestCancelledEmail({
+      recipientName: params.recipientName,
+      employeeName: params.employeeName,
+      cancelledByName: params.cancelledByName,
+      cancelledByEmployee: params.cancelledByEmployee,
+      toEmployee: params.toEmployee,
+      projectName: params.projectName,
+      leaveType: formatLeaveTypeLabel(params.leaveType),
+      startDate: formatEmailDate(params.startDate),
+      endDate: formatEmailDate(params.endDate),
+      workingDays: params.workingDays,
+      wasApproved: params.wasApproved,
+      requestUrl: absoluteAppUrl(projectPath(params.projectSlug, 'requests')),
     }),
   });
 }

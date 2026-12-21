@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
+  notifyRequestCancelled,
   notifyRequestDatesChanged,
   notifyRequestDecision,
   notifyRequestEdited,
@@ -348,6 +349,18 @@ export async function PATCH(
       action: 'cancelled',
       performed_by: user.id,
       snapshot: data,
+    });
+
+    await notifyRequestCancelled(createServiceClient(), {
+      requestId: params.id,
+      projectId: existing.project_id,
+      employeeUserId: existing.user_id,
+      cancelledByUserId: user.id,
+      leaveType: existing.type,
+      startDate: existing.start_date,
+      endDate: existing.end_date,
+      workingDays: Number(existing.working_days_count ?? 0),
+      previousStatus: existing.status,
     });
 
     return NextResponse.json({ request: data });

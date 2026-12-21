@@ -1,5 +1,8 @@
 import { previewReviewLeaveRequest } from '@/lib/bot/review-leave';
 import { applyCarryOverDecision } from '@/lib/carry-over/decisions';
+import { buildInviteRoleSummary } from '@/lib/email/format';
+import { sendInviteReceivedEmail } from '@/lib/email/send';
+import { notifyRequestCancelled } from '@/lib/leave/notify';
 import { getAnnualRemaining } from '@/lib/carry-over/remaining';
 import { syncReligiousLeaveRequests } from '@/lib/religious/sync';
 import { isProjectAdmin } from '@/lib/projects/membership';
@@ -14,7 +17,7 @@ export async function previewCancelLeaveRequest(
 ) {
   const { data: existing } = await supabase
     .from('leave_requests')
-    .select('id, type, start_date, end_date, status, user_id, working_days_count')
+    .select('id, type, start_date, end_date, status, user_id, project_id, working_days_count')
     .eq('id', requestId)
     .maybeSingle();
 
@@ -32,7 +35,7 @@ export async function previewCancelLeaveRequest(
     `Od: ${existing.start_date} do ${existing.end_date}\n` +
     `Status: ${existing.status}`;
 
-  return { ok: true as const, requestId, summary };
+  return { ok: true as const, requestId, summary, request: existing };
 }
 
 export async function confirmCancelLeaveRequest(userId: string, requestId: string) {
@@ -54,6 +57,19 @@ export async function confirmCancelLeaveRequest(userId: string, requestId: strin
     action: 'cancelled',
     performed_by: userId,
     snapshot: {},
+  });
+
+  const request = preview.request;
+  await notifyRequestCancelled(supabase, {
+    requestId,
+    projectId: request.project_id,
+    employeeUserId: request.user_id,
+    cancelledByUserId: userId,
+    leaveType: request.type,
+    startDate: request.start_date,
+    endDate: request.end_date,
+    workingDays: Number(request.working_days_count ?? 0),
+    previousStatus: request.status,
   });
 
   return { ok: true as const, message: '✅ Zahtjev je otkazan.' };
@@ -221,17 +237,44 @@ export async function confirmInviteUser(
   const preview = await previewInviteUser(supabase, userId, projectId, email, role);
   if (!preview.ok) return preview;
 
-  const { data: project } = await supabase.from('projects').select('name').eq('id', projectId).maybeSingle();
+  const [{ data: project }, { data: inviter }] = await Promise.all([
+    supabase.from('projects').select('name').eq('id', projectId).maybeSingle(),
+    supabase.from('users').select('name, email').eq('id', userId).maybeSingle(),
+  ]);
 
-  const { error } = await supabase.from('invitations').insert({
-    project_id: projectId,
-    email: preview.email,
-    role,
-    invited_by: userId,
-    status: 'pending',
+  // Same columns and email as POST /api/invitations (the table has no invited_by/status columns).
+  const { data: invite, error } = await supabase
+    .from('invitations')
+    .insert({
+      project_id: projectId,
+      email: preview.email,
+      role,
+      grant_system_admin: false,
+      sent_by: userId,
+    })
+    .select('token, expires_at')
+    .single();
+
+  if (error || !invite) {
+    return { ok: false as const, error: error?.message || 'Pozivnica nije kreirana.', status: 500 };
+  }
+
+  const emailResult = await sendInviteReceivedEmail({
+    to: preview.email,
+    inviterName: inviter?.name || inviter?.email || 'A project admin',
+    projectName: project?.name ?? 'BloomieVacation',
+    roleSummary: buildInviteRoleSummary({ projectRole: role, grantSystemAdmin: false, hasProject: true }),
+    token: invite.token,
+    expiresAt: invite.expires_at,
   });
 
-  if (error) return { ok: false as const, error: error.message, status: 500 };
+  if (!emailResult.success) {
+    return {
+      ok: false as const,
+      error: `Pozivnica je kreirana, ali email na ${preview.email} nije poslan. Pošaljite je ponovo iz aplikacije.`,
+      status: 502,
+    };
+  }
 
   return {
     ok: true as const,

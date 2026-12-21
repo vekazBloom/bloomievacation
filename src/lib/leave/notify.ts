@@ -1,5 +1,6 @@
 import {
   sendRequestApprovedEmail,
+  sendRequestCancelledEmail,
   sendRequestDatesChangedEmail,
   sendRequestEditedEmail,
   sendRequestRejectedEmail,
@@ -10,6 +11,7 @@ import { projectPath } from '@/lib/projects/paths';
 import { getProjectSlugById } from '@/lib/projects/resolve';
 import { formatDateRange } from '@/lib/utils';
 import { createInAppNotification } from '@/lib/notifications/in-app';
+import { planCancellationNotices } from '@/lib/leave/cancellation-notices';
 import type { AppSupabase } from '@/lib/supabase/app-client';
 import type { LeaveType } from '@/types/database';
 
@@ -254,4 +256,102 @@ export async function notifyRequestDatesChanged(
     endDate: params.endDate,
     excludeUserIds: [params.editorUserId, params.employeeUserId],
   });
+}
+
+/**
+ * A pending or approved request was cancelled. Tells the project's leads/admins (email only for
+ * approved leave) and, when a reviewer cancelled it, the employee. See planCancellationNotices.
+ * Uses the `request_edited` notification type so no enum migration is needed.
+ */
+export async function notifyRequestCancelled(
+  service: ServiceClient,
+  params: {
+    requestId: string;
+    projectId: string;
+    employeeUserId: string;
+    cancelledByUserId: string;
+    leaveType: LeaveType;
+    startDate: string;
+    endDate: string;
+    workingDays: number;
+    previousStatus: string;
+  }
+) {
+  if (params.previousStatus !== 'approved' && params.previousStatus !== 'pending') return;
+  const wasApproved = params.previousStatus === 'approved';
+
+  const [{ data: project }, { data: people }, { data: reviewers }] = await Promise.all([
+    service.from('projects').select('name, slug').eq('id', params.projectId).maybeSingle(),
+    service
+      .from('users')
+      .select('id, name, email')
+      .in('id', Array.from(new Set([params.employeeUserId, params.cancelledByUserId]))),
+    service
+      .from('project_members')
+      .select('user_id, users(name, email)')
+      .eq('project_id', params.projectId)
+      .in('role', ['admin', 'lead']),
+  ]);
+  if (!project?.slug) return;
+
+  const byId = new Map((people ?? []).map((person: { id: string; name: string; email: string }) => [person.id, person]));
+  const employee = byId.get(params.employeeUserId);
+  const canceller = byId.get(params.cancelledByUserId);
+  const employeeName = employee?.name || 'An employee';
+  const cancelledByName = canceller?.name || 'A reviewer';
+  const cancelledByEmployee = params.cancelledByUserId === params.employeeUserId;
+
+  const contacts = new Map<string, { name?: string; email?: string }>();
+  for (const reviewer of reviewers || []) {
+    contacts.set(reviewer.user_id, (reviewer.users as { name?: string; email?: string } | null) ?? {});
+  }
+  if (employee) contacts.set(employee.id, { name: employee.name, email: employee.email });
+
+  const notices = planCancellationNotices({
+    employeeUserId: params.employeeUserId,
+    cancelledByUserId: params.cancelledByUserId,
+    wasApproved,
+    reviewerUserIds: (reviewers || []).map((reviewer: { user_id: string }) => reviewer.user_id),
+  });
+
+  const dateRange = formatDateRange(params.startDate, params.endDate);
+  const link = projectPath(project.slug, 'requests');
+
+  for (const notice of notices) {
+    const toEmployee = notice.audience === 'employee';
+    const title = toEmployee
+      ? `Your ${params.leaveType} leave was cancelled by ${cancelledByName}`
+      : cancelledByEmployee
+        ? wasApproved
+          ? `${employeeName} cancelled approved ${params.leaveType} leave`
+          : `${employeeName} withdrew a ${params.leaveType} request`
+        : `${cancelledByName} cancelled ${employeeName}'s ${params.leaveType} leave`;
+
+    await createInAppNotification(service, {
+      userId: notice.userId,
+      type: 'request_edited',
+      title,
+      message: `${dateRange} · ${params.workingDays} working day${params.workingDays === 1 ? '' : 's'}`,
+      link,
+    });
+
+    const contact = contacts.get(notice.userId);
+    if (!notice.email || !contact?.email || !(await shouldSendEmail(service, notice.userId))) continue;
+
+    await sendRequestCancelledEmail({
+      to: contact.email,
+      recipientName: contact.name || (toEmployee ? employeeName : 'Team lead'),
+      employeeName,
+      cancelledByName,
+      cancelledByEmployee,
+      toEmployee,
+      projectName: project.name,
+      leaveType: params.leaveType,
+      startDate: params.startDate,
+      endDate: params.endDate,
+      workingDays: params.workingDays,
+      wasApproved,
+      projectSlug: project.slug,
+    });
+  }
 }
