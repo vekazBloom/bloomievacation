@@ -138,6 +138,20 @@ export function McpAccessPanel({ appUrl }: { appUrl: string | null }) {
 
   return (
     <div className="space-y-6">
+      {endpoint ? (
+        <div className="space-y-3 rounded-lg border border-border p-4">
+          <div>
+            <p className="font-medium">claude.ai and Claude Desktop: no token needed</p>
+            <p className="text-sm text-muted-foreground">
+              In Claude, open Settings → Connectors → Add custom connector, paste this URL and click Connect. You
+              will be asked to sign in to BloomieVacation and allow access. Tokens below are for Claude Code and
+              other tools.
+            </p>
+          </div>
+          <CopyBlock label="Connector URL" value={endpoint} />
+        </div>
+      ) : null}
+
       {created ? (
         <div className="space-y-4 rounded-lg border border-primary/40 bg-primary/5 p-4">
           <div>

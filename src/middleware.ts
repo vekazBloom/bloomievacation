@@ -14,8 +14,8 @@ export const config = {
   matcher: [
     /*
      * Match page routes only:
-     * - skip API handlers, Next internals, and static assets
+     * - skip API handlers, OAuth discovery metadata (/.well-known), Next internals, and static assets
      */
-    '/((?!api|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!api|\\.well-known|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 };

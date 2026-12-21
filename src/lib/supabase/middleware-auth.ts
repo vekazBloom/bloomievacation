@@ -10,6 +10,10 @@ export function isPublicPath(pathname: string) {
     pathname.startsWith('/signup') ||
     pathname.startsWith('/invite') ||
     pathname.startsWith('/auth/callback') ||
+    // OAuth consent page: it sends signed-out visitors to /login itself, keeping the whole request.
+    pathname.startsWith('/oauth/') ||
+    // OAuth discovery metadata for MCP clients (also excluded from the middleware matcher).
+    pathname.startsWith('/.well-known/') ||
     pathname.startsWith('/_next') ||
     pathname === '/favicon.ico' ||
     pathname === '/'

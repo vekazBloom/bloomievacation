@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { buildBotToolContext } from '@/lib/bot/tools';
 import { getUserBotCapabilities } from '@/lib/bot/user-context';
-import { authenticateApiToken } from '@/lib/mcp/auth';
+import { authenticateMcpRequest } from '@/lib/mcp/auth';
 import { getAppUrl } from '@/lib/email/app-url';
 import { handleMcpPayload, JSON_RPC_ERRORS } from '@/lib/mcp/protocol';
 import { describeTool, type McpToolSpec } from '@/lib/mcp/catalog';
 import { allowedToolSpecs, callAllowedTool } from '@/lib/mcp/tools';
+import { mcpWwwAuthenticate, oauthEndpoints } from '@/lib/oauth/config';
+import { originFromHeaders } from '@/lib/oauth/origin';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -41,15 +43,19 @@ export async function POST(request: NextRequest) {
     return jsonRpcError(403, JSON_RPC_ERRORS.invalidRequest, 'Origin not allowed.');
   }
 
-  const auth = await authenticateApiToken(request.headers.get('authorization'));
+  const origin = originFromHeaders(request.headers, request.nextUrl.origin);
+  const auth = await authenticateMcpRequest(request.headers.get('authorization'), oauthEndpoints(origin).resource);
   if (!auth.ok) {
+    // resource_metadata lets OAuth clients (claude.ai custom connectors) discover how to sign in.
     return jsonRpcError(
       401,
       JSON_RPC_ERRORS.invalidRequest,
       auth.reason === 'missing'
-        ? 'Missing API token. Create one under Profile → Claude (MCP) access and send it as "Authorization: Bearer <token>".'
-        : 'Invalid, expired or revoked API token. Create a new one under Profile → Claude (MCP) access.',
-      { 'WWW-Authenticate': 'Bearer realm="bloomievacation"' }
+        ? 'Missing API token. Add this server as a connector in Claude and sign in, or create a personal token under Profile → Claude (MCP) access and send it as "Authorization: Bearer <token>".'
+        : auth.via === 'oauth'
+          ? 'Invalid, expired or revoked access token. Sign in again.'
+          : 'Invalid, expired or revoked API token. Create a new one under Profile → Claude (MCP) access.',
+      { 'WWW-Authenticate': mcpWwwAuthenticate(origin, auth.reason === 'missing' ? undefined : 'invalid_token') }
     );
   }
 

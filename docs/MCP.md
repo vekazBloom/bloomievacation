@@ -12,6 +12,20 @@ stvari poput:
 Claude radi **kao ti**, s tvojim pravima u aplikaciji: zaposlenik vidi i radi isto što i u web aplikaciji,
 lead može odobravati, admin može slati pozivnice.
 
+## Najlakše: connector u claude.ai / Claude Desktop (prijava, bez tokena)
+
+1. U claude.ai ili Claude Desktop otvori **Settings → Connectors → Add custom connector**.
+2. Naziv: `BloomieVacation`, URL: `https://<adresa-aplikacije>/api/mcp`. Ostala polja (OAuth Client ID /
+   Secret) ostavi prazna.
+3. Klikni **Connect**: otvori se BloomieVacation. Prijavi se svojim nalogom (ako već nisi) i klikni
+   **Allow**.
+
+Gotovo: ne treba Node.js, `mcp-remote` ni token. Connector se spaja preko interneta, pa radi i iza
+kancelarijskog firewalla. Prijava traje dok god koristiš connector (bez korištenja ističe nakon 30 dana);
+odspajanje je u postavkama connectora.
+
+Za Claude Code i dalje je najjednostavniji lični token (ispod).
+
 ## 1. Napravi token
 
 1. Otvori BloomieVacation → **Profile** → **Claude (MCP) access**.
@@ -50,8 +64,7 @@ Treba Node.js 18 ili noviji. Otvori Claude Desktop → Settings → Developer �
 
 Restartuj Claude Desktop.
 
-> claude.ai u browseru (Custom connectors) traži OAuth prijavu, a ovaj server za sada koristi lične tokene,
-> pa tamo ne radi. Claude Code i Claude Desktop rade.
+> Ovaj način (`mcp-remote` + token) treba samo ako ne možeš dodati connector (vidi gore).
 
 ## Šta Claude može
 
@@ -73,3 +86,26 @@ potvrde: klijent te pita prije svakog takvog poziva.
 - Svaki poziv ponovo provjerava ulogu korisnika, pa promjena uloge važi odmah. Opozvan ili istekao token
   dobija 401.
 - Kod: `src/lib/mcp/` (katalog alata, protokol, tokeni) i `src/app/api/mcp/route.ts`.
+
+### OAuth (connectori)
+
+- Migracija `supabase/migrations/036_oauth.sql` mora biti pokrenuta (tabele `oauth_clients`, `oauth_grants`,
+  `oauth_authorization_codes`, `oauth_tokens`). I ovdje se čuvaju samo SHA-256 hashevi tajni, kodova i tokena.
+- Prati MCP authorization specifikaciju (revizija 2026-07-28): aplikacija je i resource server i
+  authorization server.
+  - Discovery: `/.well-known/oauth-protected-resource/api/mcp` (RFC 9728) i
+    `/.well-known/oauth-authorization-server` (RFC 8414). 401 sa `/api/mcp` vraća
+    `WWW-Authenticate: Bearer … resource_metadata="…"`.
+  - Registracija klijenta: `POST /api/oauth/register` (RFC 7591, dynamic client registration).
+  - Prijava i saglasnost: `GET /oauth/authorize` koristi postojeću Supabase prijavu; odluka ide na
+    `POST /api/oauth/authorize`. Samo authorization code + PKCE S256, odgovor nosi `iss` (RFC 9207).
+  - Tokeni: `POST /api/oauth/token` (`authorization_code`, `refresh_token`) i `POST /api/oauth/revoke`.
+- Access token (`bvo_…`) traje 1 sat i vezan je za `https://<host>/api/mcp` (RFC 8707). Token izdat na
+  jednoj adresi ne važi na drugoj (npr. preview deploy).
+- Refresh token (`bvr_…`) traje 30 dana. Rotira se pri svakoj upotrebi; ponovna upotreba starog refresh
+  tokena opoziva cijelu prijavu.
+- OAuth token daje isti user id kao `bv_` token, pa su alati i dozvole identični. `bv_` tokeni rade kao i
+  prije.
+- Redirect URI: `https` bilo gdje (claude.ai koristi `https://claude.ai/api/mcp/auth_callback`), `http`
+  samo za localhost, i custom sheme nativnih aplikacija (bez `javascript:`, `data:`, `file:` i sl.). URI u
+  zahtjevu mora se tačno poklapati s registrovanim.
