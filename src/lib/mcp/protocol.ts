@@ -17,6 +17,9 @@ export const SERVER_INSTRUCTIONS = [
   'with exactly their permissions in the web app.',
   'Dates are YYYY-MM-DD. Working days exclude weekends and national holidays.',
   'Start with list_my_projects to get project ids.',
+  'Project leads, project admins and system admins can see how many leave days their team has left with',
+  'get_project_leave_balances (every member of a project, optionally one annual fund by grantYear)',
+  'and get_user_leave_balance (one member).',
   'Before submit_leave_request, call preview_leave_request and confirm the dates and working-day count with the user.',
   'Before review_leave_request, cancel_leave_request, set_carry_over_decision or invite_user, confirm with the user.',
 ].join(' ');

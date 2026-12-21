@@ -12,6 +12,7 @@ type PropertySchema = {
   enum?: readonly unknown[];
   pattern?: string;
   items?: { type?: string };
+  description?: string;
 };
 
 export type ObjectSchema = {

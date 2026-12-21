@@ -20,7 +20,7 @@ import {
   searchUsersForInvite,
 } from '@/lib/read/invitations';
 import { getJiraConfigSummary, getJiraSprintAnalytics, listJiraSprints } from '@/lib/read/jira';
-import { getMyLeaveBalance } from '@/lib/read/leave-balance';
+import { getLeaveBalanceForUser } from '@/lib/read/leave-balance';
 import { listMyLeaveRequests, listProjectLeaveRequests } from '@/lib/read/leave-requests';
 import { listMyNotifications } from '@/lib/read/notifications';
 import {
@@ -66,7 +66,7 @@ export async function executeBotTool(
       return result.projects;
     }
     case 'get_leave_balance':
-      return getMyLeaveBalance(supabase, userId);
+      return getLeaveBalanceForUser(supabase, userId);
     case 'list_my_requests': {
       const result = await listMyLeaveRequests(supabase, userId, {
         limit: typeof args.limit === 'number' ? args.limit : 5,

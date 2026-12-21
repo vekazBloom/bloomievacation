@@ -172,6 +172,57 @@ function write(title: string, extra: Omit<McpToolAnnotations, 'title' | 'readOnl
   return { title, readOnlyHint: false, openWorldHint: false, ...extra };
 }
 
+/** Read tools that only the MCP server offers (the chat bot has no counterpart). */
+const MCP_READ_SPECS = {
+  get_project_leave_balances: {
+    title: 'Team leave balances',
+    description:
+      "Leave balances of every member of a project, so a project lead or admin can see the whole team's " +
+      'remaining days. Per member: userId, name, email, role; annualFunds (label, grantYear, validFrom, ' +
+      'bookableUntil, total, used, pending, remaining, available, expired); annualTotal, annualUsed, ' +
+      'annualPending, annualRemaining, annualAvailable over the funds that have not expired, calculated exactly ' +
+      'like get_leave_balance; sick and religious leave (total, used, remaining). Sorted by annualRemaining, ' +
+      "highest first. With grantYear only that year's fund is listed and members are sorted by what is left " +
+      'in it; the annual totals still cover every fund that has not expired. ' +
+      'Project leads, project admins and system admins only.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Project id from list_my_projects.' },
+        grantYear: {
+          type: 'integer',
+          description: 'Optional: only the annual fund granted for this year, e.g. 2026.',
+        },
+      },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+    annotations: { ...READ_ONLY, title: 'Team leave balances' },
+    tier: 'lead',
+  },
+  get_user_leave_balance: {
+    title: "A team member's leave balance",
+    description:
+      "One project member's leave balance, in the same shape as an entry of get_project_leave_balances and " +
+      'calculated exactly like get_leave_balance. Take userId from get_project_members or ' +
+      'get_project_leave_balances. Project leads, project admins and system admins only; the person must be ' +
+      'a member of the project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string', description: 'Project id from list_my_projects.' },
+        userId: { type: 'string', description: 'The team member\'s user id.' },
+      },
+      required: ['projectId', 'userId'],
+      additionalProperties: false,
+    },
+    annotations: { ...READ_ONLY, title: "A team member's leave balance" },
+    tier: 'lead',
+  },
+} satisfies Record<string, Omit<McpToolSpec, 'name'>>;
+
+export type McpReadToolName = keyof typeof MCP_READ_SPECS;
+
 const ACTION_SPECS = {
   preview_leave_request: {
     title: 'Preview a leave request',
@@ -258,7 +309,7 @@ const ACTION_SPECS = {
 } satisfies Record<string, Omit<McpToolSpec, 'name'>>;
 
 export type ActionToolName = keyof typeof ACTION_SPECS;
-export type McpToolName = ReadToolName | ActionToolName;
+export type McpToolName = ReadToolName | McpReadToolName | ActionToolName;
 
 export const MCP_TOOL_SPECS: McpToolSpec[] = [
   ...READ_TOOL_NAMES.map((name): McpToolSpec => {
@@ -272,6 +323,9 @@ export const MCP_TOOL_SPECS: McpToolSpec[] = [
       tier: botTier(name),
     };
   }),
+  ...(Object.entries(MCP_READ_SPECS) as Array<[McpReadToolName, Omit<McpToolSpec, 'name'>]>).map(
+    ([name, spec]): McpToolSpec => ({ name, ...spec })
+  ),
   ...(Object.entries(ACTION_SPECS) as Array<[ActionToolName, Omit<McpToolSpec, 'name'>]>).map(
     ([name, spec]): McpToolSpec => ({ name, ...spec })
   ),

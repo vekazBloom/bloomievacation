@@ -13,7 +13,7 @@ import {
   listMyLeaveRequests,
   listPendingApprovals,
 } from '@/lib/read/leave-requests';
-import { getMyLeaveBalance } from '@/lib/read/leave-balance';
+import { getLeaveBalanceForUser } from '@/lib/read/leave-balance';
 import { formatDateRange } from '@/lib/utils';
 import { projectPath } from '@/lib/projects/paths';
 
@@ -45,7 +45,7 @@ export default async function DashboardPage() {
       `
       )
       .eq('user_id', user.id),
-    getMyLeaveBalance(supabase, user.id),
+    getLeaveBalanceForUser(supabase, user.id),
     listMyLeaveRequests(supabase, user.id, { limit: 5, fromDate: today }),
     listPendingApprovals(supabase, user.id, { limit: 5 }),
     listAwayThisWeek(supabase, user.id, { limit: 8 }),

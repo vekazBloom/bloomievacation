@@ -14,12 +14,14 @@ import { executeBotTool, type BotToolContext } from '@/lib/bot/tools/execute';
 import type { ToolTier } from '@/lib/bot/user-context';
 import { createLeaveRequest, previewLeaveRequest } from '@/lib/leave/create-request';
 import { reviewLeaveRequest } from '@/lib/leave/review-request';
+import { getProjectLeaveBalances, getProjectMemberLeaveBalance } from '@/lib/read/team-leave-balances';
 import type { ProjectRole } from '@/types/database';
 import {
   READ_TOOL_NAMES,
   runToolSafely,
   specsForTiers,
   type ActionToolName,
+  type McpReadToolName,
   type McpToolName,
   type McpToolResult,
   type McpToolSpec,
@@ -32,6 +34,16 @@ type Runner = (ctx: BotToolContext, args: Record<string, unknown>) => Promise<un
 const READ_RUNNERS = Object.fromEntries(
   READ_TOOL_NAMES.map((name) => [name, (ctx: BotToolContext, args: Record<string, unknown>) => executeBotTool(ctx, name, args)])
 ) as Record<ReadToolName, Runner>;
+
+const MCP_READ_RUNNERS: Record<McpReadToolName, Runner> = {
+  get_project_leave_balances: (ctx, args) =>
+    getProjectLeaveBalances(ctx.supabase, ctx.userId, String(args.projectId), {
+      grantYear: typeof args.grantYear === 'number' ? args.grantYear : undefined,
+    }),
+
+  get_user_leave_balance: (ctx, args) =>
+    getProjectMemberLeaveBalance(ctx.supabase, ctx.userId, String(args.projectId), String(args.userId)),
+};
 
 const ACTION_RUNNERS: Record<ActionToolName, Runner> = {
   preview_leave_request: (ctx, args) => executeBotTool(ctx, 'preview_leave_request', args),
@@ -121,7 +133,7 @@ const ACTION_RUNNERS: Record<ActionToolName, Runner> = {
     ),
 };
 
-const RUNNERS: Record<McpToolName, Runner> = { ...READ_RUNNERS, ...ACTION_RUNNERS };
+const RUNNERS: Record<McpToolName, Runner> = { ...READ_RUNNERS, ...MCP_READ_RUNNERS, ...ACTION_RUNNERS };
 
 export function allowedToolSpecs(tiers: Set<ToolTier>): McpToolSpec[] {
   return specsForTiers(tiers);
