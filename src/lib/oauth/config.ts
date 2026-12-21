@@ -21,6 +21,29 @@ export const AUTHORIZATION_CODE_TTL_SECONDS = 10 * 60;
  */
 export const REFRESH_REUSE_GRACE_SECONDS = 30;
 
+/**
+ * Dynamic client registration is open (RFC 7591), so it is limited per requesting address: at most
+ * this many registrations per window. Generous on purpose: claude.ai registers from Anthropic's
+ * servers and Claude Code from behind the office NAT, so many colleagues share one address.
+ */
+export const REGISTRATION_RATE_LIMIT = 30;
+export const REGISTRATION_RATE_WINDOW_SECONDS = 60 * 60;
+
+/** Retention for the cleanup cron (/api/cron/oauth-cleanup). */
+export const OAUTH_RETENTION = {
+  /** Authorization codes, counted from expires_at (they live 10 minutes). */
+  expiredCodesSeconds: 24 * 60 * 60,
+  /**
+   * Tokens, counted from expires_at, or from revoked_at for revoked ones. Rotated refresh tokens
+   * count only from expires_at: their row is what detects a stolen refresh token being replayed.
+   */
+  endedTokensSeconds: 7 * 24 * 60 * 60,
+  /** Clients that never got a grant (registration started, nobody clicked Allow). */
+  unusedClientsSeconds: 30 * 24 * 60 * 60,
+  /** The registering address is only needed for the rate limit window, then it is cleared. */
+  registrationIpSeconds: 24 * 60 * 60,
+} as const;
+
 export const TOKEN_ENDPOINT_AUTH_METHODS = ['none', 'client_secret_post', 'client_secret_basic'] as const;
 export type TokenEndpointAuthMethod = (typeof TOKEN_ENDPOINT_AUTH_METHODS)[number];
 

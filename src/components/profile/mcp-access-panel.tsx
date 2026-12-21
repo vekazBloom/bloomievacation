@@ -19,6 +19,29 @@ type ApiToken = {
   expires_at: string | null;
 };
 
+/** An OAuth grant from /api/connected-apps (a claude.ai / Claude Desktop connector the user signed in to). */
+type ConnectedApp = {
+  id: string;
+  client_name: string | null;
+  client_uri: string | null;
+  created_at: string;
+  last_used_at: string | null;
+};
+
+function appName(app: ConnectedApp) {
+  return app.client_name?.trim() || 'Unnamed app';
+}
+
+/** The host the client registered as its homepage, shown as plain text (never a link: anyone can register). */
+function appHost(app: ConnectedApp) {
+  if (!app.client_uri) return null;
+  try {
+    return new URL(app.client_uri).host || null;
+  } catch {
+    return null;
+  }
+}
+
 const EXPIRY_CHOICES: Array<{ value: string; label: string }> = [
   { value: '30', label: '30 days' },
   { value: '90', label: '90 days' },
@@ -62,6 +85,9 @@ export function McpAccessPanel({ appUrl }: { appUrl: string | null }) {
   const [name, setName] = useState('Claude');
   const [expiry, setExpiry] = useState('90');
   const [created, setCreated] = useState<{ token: string; name: string } | null>(null);
+  const [apps, setApps] = useState<ConnectedApp[]>([]);
+  const [appsLoading, setAppsLoading] = useState(true);
+  const [appsError, setAppsError] = useState<string | null>(null);
   const [origin, setOrigin] = useState(appUrl);
   const { run, isPending, busy } = usePendingAction();
 
@@ -88,9 +114,27 @@ export function McpAccessPanel({ appUrl }: { appUrl: string | null }) {
     }
   }, []);
 
+  const loadApps = useCallback(async () => {
+    try {
+      const response = await fetch('/api/connected-apps');
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setAppsError(payload.error || 'Could not load your connected apps.');
+        return;
+      }
+      setAppsError(null);
+      setApps(payload.apps ?? []);
+    } catch {
+      setAppsError('Could not load your connected apps.');
+    } finally {
+      setAppsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadTokens();
-  }, [loadTokens]);
+    void loadApps();
+  }, [loadTokens, loadApps]);
 
   function createToken(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -136,6 +180,30 @@ export function McpAccessPanel({ appUrl }: { appUrl: string | null }) {
     );
   }
 
+  function disconnectApp(app: ConnectedApp) {
+    if (
+      !window.confirm(
+        `Disconnect "${appName(app)}"? It loses access right away and has to ask you to sign in again.`
+      )
+    ) {
+      return;
+    }
+    void run(
+      `disconnect:${app.id}`,
+      async () => {
+        const response = await fetch(`/api/connected-apps/${app.id}`, { method: 'DELETE' });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          toast.error(payload.error || 'Could not disconnect the app.');
+          return false;
+        }
+        setApps((current) => current.filter((item) => item.id !== app.id));
+        toast.success('Disconnected.');
+      },
+      { refresh: false }
+    );
+  }
+
   return (
     <div className="space-y-6">
       {endpoint ? (
@@ -151,6 +219,52 @@ export function McpAccessPanel({ appUrl }: { appUrl: string | null }) {
           <CopyBlock label="Connector URL" value={endpoint} />
         </div>
       ) : null}
+
+      <div className="space-y-2">
+        <div>
+          <p className="text-sm font-medium">Connected apps</p>
+          <p className="text-xs text-muted-foreground">
+            Connectors you signed in to. Disconnecting signs that app out of BloomieVacation right away.
+          </p>
+        </div>
+        {appsLoading ? (
+          <div className="h-14 animate-pulse rounded-md bg-muted" />
+        ) : appsError ? (
+          <p className="text-sm text-destructive">{appsError}</p>
+        ) : apps.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No connected apps.</p>
+        ) : (
+          <ul className="divide-y divide-border rounded-md border border-border">
+            {apps.map((app) => {
+              const host = appHost(app);
+              return (
+                <li key={app.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">
+                      {appName(app)}
+                      {host ? <span className="font-normal text-muted-foreground"> · {host}</span> : null}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Connected {formatDate(new Date(app.created_at))} ·{' '}
+                      {app.last_used_at ? `Last used ${formatDate(new Date(app.last_used_at))}` : 'Not used yet'}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    loading={isPending(`disconnect:${app.id}`)}
+                    disabled={busy && !isPending(`disconnect:${app.id}`)}
+                    onClick={() => disconnectApp(app)}
+                  >
+                    Disconnect
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
 
       {created ? (
         <div className="space-y-4 rounded-lg border border-primary/40 bg-primary/5 p-4">

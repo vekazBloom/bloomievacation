@@ -372,6 +372,7 @@ export async function resolveClient(
       registration_type: 'metadata_document',
       metadata_fetched_at: now.toISOString(),
       metadata_expires_at: new Date(now.getTime() + outcome.cacheSeconds * 1000).toISOString(),
+      registration_ip_hash: null,
       created_at: stored?.created_at ?? now.toISOString(),
     };
     await store.upsertMetadataDocumentClient(record);

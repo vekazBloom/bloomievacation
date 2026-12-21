@@ -227,6 +227,7 @@ const client: OAuthClientRecord = {
   token_endpoint_auth_method: 'none',
   software_id: null,
   software_version: null,
+  registration_ip_hash: null,
   created_at: '2026-12-21T12:00:00.000Z',
 };
 

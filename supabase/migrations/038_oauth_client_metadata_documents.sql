@@ -7,8 +7,7 @@
 -- that URL (client_id is TEXT). metadata_expires_at is how long the fetched copy is used before the
 -- document is fetched again (its HTTP cache headers, between 1 minute and 24 hours).
 --
--- Numbered 038 because 037_oauth_hardening.sql is in progress on another branch; this one does not
--- depend on it.
+-- Runs after 037_oauth_hardening.sql but does not depend on it.
 --
 -- Run this before deploying the code that advertises client_id_metadata_document_supported: true.
 -- Until it has run, registration and existing clients keep working, but a client that uses a

@@ -32,14 +32,8 @@ import {
   handleTokenRequest,
   registerClient,
 } from '../src/lib/oauth/service';
-import type {
-  OAuthClientRecord,
-  OAuthCodeRecord,
-  OAuthGrantRecord,
-  OAuthStore,
-  OAuthTokenRecord,
-} from '../src/lib/oauth/store';
 import { s256 } from '../src/lib/oauth/tokens';
+import { MemoryStore } from './helpers/oauth-memory-store';
 
 const ORIGIN = 'https://bloomievacation.vercel.app';
 const RESOURCE = `${ORIGIN}/api/mcp`;
@@ -49,71 +43,6 @@ const USER = '11111111-1111-1111-1111-111111111111';
 const VERIFIER = 'v'.repeat(20) + '-._~' + 'x'.repeat(30);
 const T0 = new Date('2026-12-21T12:00:00Z');
 const at = (seconds: number) => new Date(T0.getTime() + seconds * 1000);
-
-class MemoryStore implements OAuthStore {
-  clients = new Map<string, OAuthClientRecord>();
-  grants = new Map<string, OAuthGrantRecord>();
-  codes = new Map<string, OAuthCodeRecord>();
-  tokens = new Map<string, OAuthTokenRecord>();
-
-  async insertClient(client: OAuthClientRecord) {
-    if (this.clients.has(client.client_id)) throw new Error('duplicate client');
-    this.clients.set(client.client_id, { ...client });
-  }
-  async getClient(id: string) {
-    const client = this.clients.get(id);
-    return client ? { ...client } : null;
-  }
-  async upsertMetadataDocumentClient(client: OAuthClientRecord) {
-    this.clients.set(client.client_id, { ...client });
-  }
-  async revokeClientGrants(clientId: string, now: string) {
-    for (const grant of this.grants.values()) if (grant.client_id === clientId) await this.revokeGrant(grant.id, now);
-  }
-  async insertGrant(grant: OAuthGrantRecord) {
-    this.grants.set(grant.id, { ...grant });
-  }
-  async getGrant(id: string) {
-    return this.grants.get(id) ?? null;
-  }
-  async touchGrant(id: string, now: string) {
-    const grant = this.grants.get(id);
-    if (grant) grant.last_used_at = now;
-  }
-  async revokeGrant(id: string, now: string) {
-    const grant = this.grants.get(id);
-    if (grant && !grant.revoked_at) grant.revoked_at = now;
-    for (const token of this.tokens.values()) if (token.grant_id === id && !token.revoked_at) token.revoked_at = now;
-  }
-  async insertCode(code: OAuthCodeRecord) {
-    this.codes.set(code.code_hash, { ...code });
-  }
-  async consumeCode(hash: string, now: string) {
-    const code = this.codes.get(hash);
-    if (!code) return { status: 'missing' as const };
-    if (code.used_at) return { status: 'reused' as const, code: { ...code } };
-    code.used_at = now;
-    return { status: 'ok' as const, code: { ...code } };
-  }
-  async insertTokens(tokens: OAuthTokenRecord[]) {
-    for (const token of tokens) this.tokens.set(token.id, { ...token });
-  }
-  async findToken(hash: string) {
-    for (const token of this.tokens.values()) if (token.token_hash === hash) return { ...token };
-    return null;
-  }
-  async rotateRefreshToken(id: string, replacedBy: string, now: string) {
-    const token = this.tokens.get(id);
-    if (!token || token.kind !== 'refresh' || token.revoked_at) return false;
-    token.revoked_at = now;
-    token.replaced_by = replacedBy;
-    return true;
-  }
-  async revokeToken(id: string, now: string) {
-    const token = this.tokens.get(id);
-    if (token && !token.revoked_at) token.revoked_at = now;
-  }
-}
 
 function claudeDocument(overrides: Record<string, unknown> = {}) {
   return {
