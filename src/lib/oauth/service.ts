@@ -8,13 +8,16 @@ import {
   ACCESS_TOKEN_TTL_SECONDS,
   AUTHORIZATION_CODE_TTL_SECONDS,
   canonicalResourceUri,
+  OAUTH_RETENTION,
   OAUTH_SCOPE,
   REFRESH_REUSE_GRACE_SECONDS,
   REFRESH_TOKEN_TTL_SECONDS,
+  REGISTRATION_RATE_LIMIT,
+  REGISTRATION_RATE_WINDOW_SECONDS,
   resourceMatches,
 } from './config';
 import type { ValidatedAuthorizeRequest } from './authorize';
-import type { OAuthClientRecord, OAuthStore, OAuthTokenRecord } from './store';
+import type { OAuthClientRecord, OAuthStore, OAuthTokenRecord, PurgeCounts, PurgeCutoffs } from './store';
 import {
   generateClientId,
   generateOAuthSecret,
@@ -49,9 +52,45 @@ function oauthError(status: number, error: string, description: string, headers?
 // Dynamic client registration (RFC 7591)
 // ---------------------------------------------------------------------------------------------
 
-export async function registerClient(store: OAuthStore, body: unknown, now = new Date()): Promise<OAuthHttpResult> {
+/**
+ * 429 once `registrationIpHash` has registered REGISTRATION_RATE_LIMIT clients within the window.
+ * Counted over oauth_clients itself, so only registrations that created a row count. Two requests
+ * racing past the count can overshoot the limit by the number in flight, which is fine for a limit
+ * that exists to stop someone filling the table.
+ */
+async function registrationRateLimited(store: OAuthStore, registrationIpHash: string, now: Date) {
+  const windowMs = REGISTRATION_RATE_WINDOW_SECONDS * 1000;
+  const recent = await store.recentRegistrations(
+    registrationIpHash,
+    iso(new Date(now.getTime() - windowMs)),
+    REGISTRATION_RATE_LIMIT
+  );
+  if (recent.length < REGISTRATION_RATE_LIMIT) return null;
+
+  const retryAfter = Math.max(1, Math.ceil((new Date(recent[0]).getTime() + windowMs - now.getTime()) / 1000));
+  return oauthError(
+    429,
+    'temporarily_unavailable',
+    `Too many client registrations from this address. Try again in ${Math.ceil(retryAfter / 60)} min.`,
+    { 'Retry-After': String(retryAfter) }
+  );
+}
+
+export async function registerClient(
+  store: OAuthStore,
+  body: unknown,
+  now = new Date(),
+  options: { registrationIpHash?: string | null } = {}
+): Promise<OAuthHttpResult> {
   const parsed = parseClientRegistration(body);
   if (!parsed.ok) return oauthError(400, parsed.error, parsed.error_description);
+
+  // Invalid metadata is refused first: it costs no database work and inserts nothing.
+  const registrationIpHash = options.registrationIpHash ?? null;
+  if (registrationIpHash) {
+    const limited = await registrationRateLimited(store, registrationIpHash, now);
+    if (limited) return limited;
+  }
 
   const { metadata } = parsed;
   const clientId = generateClientId();
@@ -61,6 +100,7 @@ export async function registerClient(store: OAuthStore, body: unknown, now = new
     client_id: clientId,
     client_secret_hash: secret?.hash ?? null,
     ...metadata,
+    registration_ip_hash: registrationIpHash,
     created_at: iso(now),
   };
   await store.insertClient(record);
@@ -290,6 +330,8 @@ async function exchangeAuthorizationCode(
   const grant = await store.getGrant(code.grant_id);
   if (!grant || grant.revoked_at) return oauthError(400, 'invalid_grant', 'Authorization was revoked.');
 
+  // "Last used" on the profile page: set on connect, then on every refresh (about hourly while in use).
+  await store.touchGrant(grant.id, iso(now));
   return issueTokens(
     store,
     { grantId: grant.id, clientId: client.client_id, userId: code.user_id, scope: code.scope, resource: code.resource },
@@ -411,4 +453,62 @@ export async function authenticateOAuthAccessToken(
     return { ok: false };
   }
   return { ok: true, userId: record.user_id, grantId: record.grant_id, clientId: record.client_id };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Connected apps (profile page)
+// ---------------------------------------------------------------------------------------------
+
+/** One row of "Connected apps": a grant that still holds a live token. Names come from registration. */
+export type ConnectedApp = {
+  id: string;
+  client_name: string | null;
+  client_uri: string | null;
+  created_at: string;
+  last_used_at: string | null;
+};
+
+export async function listConnectedApps(store: OAuthStore, userId: string, now = new Date()): Promise<ConnectedApp[]> {
+  const grants = await store.listActiveGrants(userId, iso(now));
+  return grants.map((grant) => ({
+    id: grant.id,
+    client_name: grant.client_name,
+    client_uri: grant.client_uri,
+    created_at: grant.created_at,
+    last_used_at: grant.last_used_at,
+  }));
+}
+
+/**
+ * "Disconnect": revokes the grant and every token issued under it, exactly like a replayed code or
+ * refresh token does. False when the grant does not exist, is someone else's, or is already revoked.
+ */
+export async function disconnectConnectedApp(
+  store: OAuthStore,
+  userId: string,
+  grantId: string,
+  now = new Date()
+): Promise<boolean> {
+  const grant = await store.getGrant(grantId);
+  if (!grant || grant.user_id !== userId || grant.revoked_at) return false;
+  await store.revokeGrant(grant.id, iso(now));
+  return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cleanup (cron)
+// ---------------------------------------------------------------------------------------------
+
+export function oauthPurgeCutoffs(now = new Date()): PurgeCutoffs {
+  const before = (seconds: number) => iso(new Date(now.getTime() - seconds * 1000));
+  return {
+    codesExpiredBefore: before(OAUTH_RETENTION.expiredCodesSeconds),
+    tokensEndedBefore: before(OAUTH_RETENTION.endedTokensSeconds),
+    unusedClientsCreatedBefore: before(OAUTH_RETENTION.unusedClientsSeconds),
+    registrationIpsBefore: before(OAUTH_RETENTION.registrationIpSeconds),
+  };
+}
+
+export async function purgeExpiredOAuthData(store: OAuthStore, now = new Date()): Promise<PurgeCounts> {
+  return store.purgeExpired(oauthPurgeCutoffs(now));
 }

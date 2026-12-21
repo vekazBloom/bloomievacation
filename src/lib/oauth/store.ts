@@ -11,6 +11,8 @@ export type OAuthClientRecord = {
   token_endpoint_auth_method: TokenEndpointAuthMethod;
   software_id: string | null;
   software_version: string | null;
+  /** Hash of the address that registered the client, for the registration rate limit. Cleared after a day. */
+  registration_ip_hash: string | null;
   created_at: string;
 };
 
@@ -56,6 +58,29 @@ export type OAuthTokenRecord = {
   replaced_by: string | null;
 };
 
+/** A grant listed on the profile page, with the name its client registered. */
+export type ActiveGrantRecord = OAuthGrantRecord & {
+  client_name: string | null;
+  client_uri: string | null;
+};
+
+/** What the cleanup deletes: everything strictly before each cutoff (ISO timestamps). */
+export type PurgeCutoffs = {
+  /** Authorization codes whose expires_at is before this. */
+  codesExpiredBefore: string;
+  /**
+   * Tokens whose expires_at is before this, and tokens revoked before this, except rotated refresh
+   * tokens (replaced_by set), which are kept until they expire for refresh token reuse detection.
+   */
+  tokensEndedBefore: string;
+  /** Clients created before this that never got a grant. */
+  unusedClientsCreatedBefore: string;
+  /** registration_ip_hash is cleared on clients created before this. */
+  registrationIpsBefore: string;
+};
+
+export type PurgeCounts = { codes: number; tokens: number; clients: number; registrationIps: number };
+
 export type ConsumeCodeResult =
   | { status: 'ok'; code: OAuthCodeRecord }
   | { status: 'reused'; code: OAuthCodeRecord }
@@ -65,12 +90,16 @@ export type ConsumeCodeResult =
 export interface OAuthStore {
   insertClient(client: OAuthClientRecord): Promise<void>;
   getClient(clientId: string): Promise<OAuthClientRecord | null>;
+  /** created_at of clients registered from this address hash after `since`, oldest first, at most `limit`. */
+  recentRegistrations(registrationIpHash: string, since: string, limit: number): Promise<string[]>;
 
   insertGrant(grant: OAuthGrantRecord): Promise<void>;
   getGrant(grantId: string): Promise<OAuthGrantRecord | null>;
   touchGrant(grantId: string, now: string): Promise<void>;
   /** Marks the grant and every token issued under it as revoked. */
   revokeGrant(grantId: string, now: string): Promise<void>;
+  /** The user's grants that are not revoked and still hold an unrevoked, unexpired token; newest first. */
+  listActiveGrants(userId: string, now: string): Promise<ActiveGrantRecord[]>;
 
   insertCode(code: OAuthCodeRecord): Promise<void>;
   /** Atomically marks an unused code as used. Reports a code that was already used. */
@@ -81,4 +110,7 @@ export interface OAuthStore {
   /** Atomically revokes a still-active refresh token and records its successor. False if it was no longer active. */
   rotateRefreshToken(tokenId: string, replacedBy: string, now: string): Promise<boolean>;
   revokeToken(tokenId: string, now: string): Promise<void>;
+
+  /** Deletes expired codes, ended tokens and unused clients, and clears old registration addresses. */
+  purgeExpired(cutoffs: PurgeCutoffs): Promise<PurgeCounts>;
 }

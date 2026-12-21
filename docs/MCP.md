@@ -21,8 +21,9 @@ lead može odobravati, admin može slati pozivnice.
    **Allow**.
 
 Gotovo: ne treba Node.js, `mcp-remote` ni token. Connector se spaja preko interneta, pa radi i iza
-kancelarijskog firewalla. Prijava traje dok god koristiš connector (bez korištenja ističe nakon 30 dana);
-odspajanje je u postavkama connectora.
+kancelarijskog firewalla. Prijava traje dok god koristiš connector (bez korištenja ističe nakon 30 dana).
+Odspajanje: u postavkama connectora u Claudeu, ili na svom profilu u BloomieVacation (**Claude (MCP)
+access → Connected apps → Disconnect**), što odmah poništava sve tokene te prijave.
 
 Za Claude Code i dalje je najjednostavniji lični token (ispod).
 
@@ -89,8 +90,10 @@ potvrde: klijent te pita prije svakog takvog poziva.
 
 ### OAuth (connectori)
 
-- Migracija `supabase/migrations/036_oauth.sql` mora biti pokrenuta (tabele `oauth_clients`, `oauth_grants`,
-  `oauth_authorization_codes`, `oauth_tokens`). I ovdje se čuvaju samo SHA-256 hashevi tajni, kodova i tokena.
+- Migracije `supabase/migrations/036_oauth.sql` (tabele `oauth_clients`, `oauth_grants`,
+  `oauth_authorization_codes`, `oauth_tokens`) i `037_oauth_hardening.sql` (rate limit i čišćenje) moraju biti
+  pokrenute; 037 prije deploya koda koji je koristi. I ovdje se čuvaju samo SHA-256 hashevi tajni, kodova i
+  tokena.
 - Prati MCP authorization specifikaciju (revizija 2026-07-28): aplikacija je i resource server i
   authorization server.
   - Discovery: `/.well-known/oauth-protected-resource/api/mcp` (RFC 9728) i
@@ -109,3 +112,15 @@ potvrde: klijent te pita prije svakog takvog poziva.
 - Redirect URI: `https` bilo gdje (claude.ai koristi `https://claude.ai/api/mcp/auth_callback`), `http`
   samo za localhost, i custom sheme nativnih aplikacija (bez `javascript:`, `data:`, `file:` i sl.). URI u
   zahtjevu mora se tačno poklapati s registrovanim.
+- Registracija je otvorena, pa je ograničena po adresi: najviše 30 novih klijenata na sat
+  (`REGISTRATION_RATE_LIMIT` u `src/lib/oauth/config.ts`). Preko toga `429` s
+  `{"error":"temporarily_unavailable",…}` i `Retry-After`. Broje se redovi u `oauth_clients` s istim hashom
+  adrese (`registration_ip_hash`; IPv6 po /64); hash se briše nakon jednog dana.
+- Čišćenje: `POST /api/cron/oauth-cleanup` (i `GET`, za Vercel Cron) s `Authorization: Bearer $CRON_SECRET`,
+  jednom dnevno, kao ostali cron poslovi. Briše kodove istekle prije više od dana, tokene istekle ili opozvane
+  prije više od 7 dana (rotirani refresh tokeni ostaju do isteka, jer služe za otkrivanje ponovne upotrebe) i
+  klijente starije od 30 dana koji nikad nisu dobili saglasnost. Vraća broj obrisanih redova.
+- Profil: `GET /api/connected-apps` (aktivne prijave korisnika: naziv klijenta, kada je spojen, kada je
+  zadnji put korišten) i `DELETE /api/connected-apps/<id>` (opoziva prijavu i sve njene tokene). Obje rute
+  traže sesiju, kao `/api/api-tokens`. „Zadnji put korišten“ se ažurira pri spajanju i pri svakom refreshu,
+  dakle s tačnošću od oko sat vremena.
