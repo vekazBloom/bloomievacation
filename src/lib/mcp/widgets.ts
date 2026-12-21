@@ -312,7 +312,7 @@ button { font: inherit; color: inherit; }
 .tl-row + .tl-row { border-top: 1px solid var(--bv-border); }
 .tl-head { min-height: 30px; border-bottom: 1px solid var(--bv-border); }
 .tl-head + .tl-row { border-top: 0; }
-.tl-name { flex: 0 0 132px; display: flex; align-items: center; gap: 8px; padding-right: 10px; min-width: 0; font-size: 13px; }
+.tl-name { flex: 0 0 clamp(112px, 30%, 184px); display: flex; align-items: center; gap: 8px; padding-right: 10px; min-width: 0; font-size: 13px; }
 .tl-name span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-track { position: relative; flex: 1; align-self: stretch; min-height: 30px; }
 .tl-day { position: absolute; top: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 10px; color: var(--bv-muted); line-height: 1.15; }
@@ -393,7 +393,7 @@ const WIDGET_JS = String.raw`
       used: 'Used', pending: 'Pending', remaining: 'Left',
       whoAway: 'Who is away', today: 'Today', awayN: '{n} away', everyoneIn: 'Everyone is in.',
       everyoneInSub: 'Nobody has leave in this period.', backOn: 'back {date}', untilDate: 'until {date}',
-      myRequests: 'My leave requests', toReview: 'Waiting for your approval', noRequests: 'No leave requests here.',
+      myRequests: 'My leave requests', toReview: 'Waiting for your approval', noRequests: 'No leave requests here.', nothingToReview: 'Nothing is waiting for your approval.',
       approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled',
       open: 'Open BloomieVacation', noData: 'Nothing to show.', loadFailed: 'Could not load this view.'
     },
@@ -405,7 +405,7 @@ const WIDGET_JS = String.raw`
       used: 'Iskorišteno', pending: 'Na čekanju', remaining: 'Preostalo',
       whoAway: 'Ko je odsutan', today: 'Danas', awayN: 'odsutnih: {n}', everyoneIn: 'Svi su na poslu.',
       everyoneInSub: 'Niko nema odsustvo u ovom periodu.', backOn: 'vraća se {date}', untilDate: 'do {date}',
-      myRequests: 'Moji zahtjevi', toReview: 'Čekaju tvoje odobrenje', noRequests: 'Nema zahtjeva.',
+      myRequests: 'Moji zahtjevi', toReview: 'Čekaju tvoje odobrenje', noRequests: 'Nema zahtjeva.', nothingToReview: 'Ništa ne čeka tvoje odobrenje.',
       approved: 'Odobreno', rejected: 'Odbijeno', cancelled: 'Otkazano',
       open: 'Otvori BloomieVacation', noData: 'Nema podataka.', loadFailed: 'Prikaz se nije mogao učitati.'
     }
@@ -587,8 +587,26 @@ const WIDGET_JS = String.raw`
   function mount(nodes) {
     root.textContent = '';
     nodes.forEach(function (n) { if (n) root.appendChild(n); });
-    requestAnimationFrame(reportSize);
+    requestAnimationFrame(function () { fitBarLabels(); reportSize(); });
   }
+  // Full range if it fits, else the short date, else nothing (the tooltip keeps the details).
+  function fitBarLabels() {
+    var bars = root.querySelectorAll('.bar[data-full]');
+    for (var i = 0; i < bars.length; i++) {
+      var bar = bars[i];
+      var options = [bar.getAttribute('data-full'), bar.getAttribute('data-short'), ''];
+      for (var j = 0; j < options.length; j++) {
+        bar.textContent = options[j];
+        if (bar.scrollWidth <= bar.clientWidth + 1) break;
+      }
+    }
+  }
+  var resizeQueued = false;
+  window.addEventListener('resize', function () {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(function () { resizeQueued = false; fitBarLabels(); });
+  });
   function renderMessage(text, isError) {
     mount([h('div', { class: 'panel' + (isError ? ' error' : '') }, [text])]);
   }
@@ -803,12 +821,15 @@ const WIDGET_JS = String.raw`
         var clipStart = parseDay(e.startDate) < start;
         var clipEnd = parseDay(e.endDate) > end;
         var label = typeLabel(e.type) + ' · ' + fmtRange(e.startDate, e.endDate) + (e.status === 'pending' ? ' · ' + t('pending') : '');
-        var text = clipStart && !clipEnd ? t('untilDate', { date: fmtDay(e.endDate) }) : fmtRange(e.startDate, e.endDate);
+        var full = clipStart && !clipEnd ? t('untilDate', { date: fmtDay(e.endDate) }) : fmtRange(e.startDate, e.endDate);
+        var short = clipStart && !clipEnd ? fmtDay(e.endDate) : fmtDay(e.startDate);
         track.appendChild(h('div', {
           class: 'bar ' + typeClass(e.type) + (e.status === 'pending' ? ' pending' : '') + (clipStart ? ' clip-l' : '') + (clipEnd ? ' clip-r' : ''),
           style: 'left:calc(' + pct(s) + '% + 1px);width:calc(' + (spanDays * dayWidth) + '% - 2px)',
-          title: label
-        }, [spanDays >= 3 || days <= 7 ? text : '']));
+          title: label,
+          'data-full': full,
+          'data-short': short
+        }, [full]));
       });
       rows.push(h('div', { class: 'tl-row' }, [
         h('div', { class: 'tl-name', title: p.name }, [h('span', { class: 'avatar', text: initials(p.name) }), h('span', { text: p.name })]),
@@ -843,7 +864,7 @@ const WIDGET_JS = String.raw`
     var review = sc.mode === 'review';
     var nodes = [header(review ? t('toReview') : t('myRequests'))];
     if (!list.length) {
-      nodes.push(h('section', { class: 'panel empty' }, [h('div', { class: 'empty-icon', text: '✓' }), h('div', { class: 'label', text: t('noRequests') })]));
+      nodes.push(h('section', { class: 'panel empty' }, [h('div', { class: 'empty-icon', text: '✓' }), h('div', { class: 'label', text: t(review ? 'nothingToReview' : 'noRequests') })]));
       nodes.push(footer(sc.appUrl));
       return nodes;
     }
