@@ -323,6 +323,14 @@ test('readAuthorizeParams reads Next searchParams objects and flags arrays as du
   assert.equal(duplicate, 'state');
 });
 
+test('readAuthorizeParams reads posted forms', () => {
+  const form = new FormData();
+  form.set('client_id', 'a');
+  form.set('decision', 'allow');
+  form.append('state', 's');
+  assert.deepEqual(readAuthorizeParams(form), { params: { client_id: 'a', state: 's' }, duplicate: null });
+});
+
 test('authorization redirects keep the client URI query and add iss', () => {
   assert.equal(
     buildAuthorizationRedirect('https://client.example/cb?x=1', { code: 'c', state: 's t', iss: ORIGIN, skip: null }),

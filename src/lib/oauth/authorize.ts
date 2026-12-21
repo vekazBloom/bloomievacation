@@ -22,15 +22,22 @@ const MAX_PARAM_LENGTH = 4096;
  * Reads the authorization request from a query string, a form or Next's `searchParams`.
  * A parameter sent twice is an error (RFC 6749 §3.1); we report it through `duplicate`.
  */
+type MultiValueSource = { getAll(name: string): unknown[] };
+
+function isMultiValueSource(source: unknown): source is MultiValueSource {
+  // Duck-typed: FormData from a route handler need not be the same class as the global one.
+  return typeof (source as MultiValueSource | null)?.getAll === 'function';
+}
+
 export function readAuthorizeParams(
-  source: URLSearchParams | FormData | Record<string, string | string[] | undefined>
+  source: URLSearchParams | FormData | MultiValueSource | Record<string, string | string[] | undefined>
 ): { params: AuthorizeParams; duplicate: AuthorizeParamName | null } {
   const params: AuthorizeParams = {};
   let duplicate: AuthorizeParamName | null = null;
   for (const name of AUTHORIZE_PARAM_NAMES) {
     let values: unknown[];
-    if (source instanceof URLSearchParams || (typeof FormData !== 'undefined' && source instanceof FormData)) {
-      values = (source as URLSearchParams).getAll(name);
+    if (isMultiValueSource(source)) {
+      values = source.getAll(name);
     } else {
       const raw = (source as Record<string, string | string[] | undefined>)[name];
       values = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
