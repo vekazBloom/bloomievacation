@@ -167,6 +167,34 @@ export function parseClientRegistration(
   };
 }
 
+const LOOPBACK_PORT_RE = /^(http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]))(?::\d{1,5})?(?=[/?]|$)/;
+
+/** The URI without its port when it is an http loopback URI, else null. */
+function withoutLoopbackPort(uri: string) {
+  const match = LOOPBACK_PORT_RE.exec(uri);
+  return match ? match[1] + uri.slice(match[0].length) : null;
+}
+
+/**
+ * Exact string match against the registered redirect URIs, except that http loopback URIs may use
+ * any port (RFC 8252 §7.3, OAuth 2.1 §8.4.2): native clients listen on a port chosen at run time.
+ */
+export function redirectUriMatches(registered: readonly string[], requested: string) {
+  if (registered.includes(requested)) return true;
+  const portless = withoutLoopbackPort(requested);
+  if (portless === null || redirectUriProblem(requested)) return false;
+  return registered.some((uri) => withoutLoopbackPort(uri) === portless);
+}
+
+/** True when the browser would be sent to this computer (localhost / 127.0.0.1 / [::1]). */
+export function isLoopbackRedirectUri(uri: string) {
+  try {
+    return LOOPBACK_HOSTS.has(new URL(uri).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** Short, human description of where the browser goes after consent ("claude.ai"). */
 export function redirectTargetLabel(uri: string) {
   try {

@@ -73,7 +73,9 @@ export function authorizationServerMetadata(origin: string) {
     revocation_endpoint_auth_methods_supported: [...TOKEN_ENDPOINT_AUTH_METHODS],
     code_challenge_methods_supported: ['S256'],
     authorization_response_iss_parameter_supported: true,
-    client_id_metadata_document_supported: false,
+    // Both registration methods of MCP 2026-07-28: Client ID Metadata Documents (preferred) and
+    // dynamic client registration (deprecated there, kept because claude.ai registers that way today).
+    client_id_metadata_document_supported: true,
     service_documentation: `${urls.issuer}/profile`,
   };
 }

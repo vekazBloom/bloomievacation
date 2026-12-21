@@ -82,10 +82,37 @@ potvrde: klijent te pita prije svakog takvog poziva.
 
 - Migracija `supabase/migrations/035_api_tokens.sql` mora biti pokrenuta u Supabase (tabela `api_tokens`).
 - U bazi se čuva samo SHA-256 hash tokena; token se ne može naknadno pročitati.
-- Endpoint: `POST /api/mcp` (Streamable HTTP, JSON odgovori, bez sesija). `GET` vraća 405.
+- Endpoint: `POST /api/mcp` (Streamable HTTP, JSON odgovori, bez sesija). `GET` i `DELETE` vraćaju 405.
+- Verzije protokola: `2026-07-28` i, kao i prije, `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`
+  (server je „dual-era“, vidi ispod).
 - Svaki poziv ponovo provjerava ulogu korisnika, pa promjena uloge važi odmah. Opozvan ili istekao token
   dobija 401.
 - Kod: `src/lib/mcp/` (katalog alata, protokol, tokeni) i `src/app/api/mcp/route.ts`.
+
+### Šta je revizija 2026-07-28 promijenila za ovaj server
+
+- **Nema više `initialize`.** Protokol je bez stanja: svaki zahtjev nosi verziju i mogućnosti klijenta u
+  `params._meta` (`io.modelcontextprotocol/protocolVersion`, `io.modelcontextprotocol/clientCapabilities`),
+  a iste vrijednosti i u headerima `MCP-Protocol-Version`, `Mcp-Method` i, za `tools/call` /
+  `resources/read`, `Mcp-Name` (ime alata ili URI, po potrebi kao `=?base64?…?=`).
+- **Server je dual-era.** Zahtjev s `_meta` verzijom (ili s headerom `MCP-Protocol-Version: 2026-07-28`) se
+  obrađuje po 2026-07-28. `initialize` i sve ostalo ide starim putem, bez ikakve promjene, pa claude.ai i
+  Claude Code (danas 2025-11-25) rade kao i prije. `initialize` nikad ne nudi 2026-07-28.
+- **Novo za 2026-07-28 zahtjeve:**
+  - `server/discover` (obavezan): podržane verzije, capabilities, instrukcije.
+  - Svaki rezultat ima `resultType: "complete"` i `serverInfo` u `_meta`.
+  - `tools/list`, `resources/list`, `resources/read` i `resources/templates/list` imaju `ttlMs` i
+    `cacheScope`. Lista alata je `private` jer zavisi od uloge.
+  - Nepostojeći resurs je `-32602` (umjesto `-32002`).
+- **Greške za 2026-07-28 zahtjeve** (stari zahtjevi i dalje dobijaju 200 s greškom u tijelu):
+  - 400 za header koji nedostaje ili se ne slaže s tijelom (`-32020`).
+  - 400 za `_meta` bez obaveznih polja (`-32602`).
+  - 400 za nepodržanu verziju (`-32022`, s listom podržanih).
+  - 404 za nepoznatu metodu (`-32601`). Tu spadaju i uklonjeni `ping`, `logging/setLevel` i
+    `resources/subscribe`.
+- **Nema batch-a.** Batch (JSON niz) se odbija s 400. Notifikacije dobijaju 202.
+- **Šta ostaje isto:** `Mcp-Session-Id` i `Last-Event-ID` se ignorišu, kao i prije. `subscriptions/listen`
+  (SSE) nije implementiran: server ne šalje notifikacije, a `listChanged` je `false`.
 
 ### OAuth (connectori)
 
@@ -96,7 +123,11 @@ potvrde: klijent te pita prije svakog takvog poziva.
   - Discovery: `/.well-known/oauth-protected-resource/api/mcp` (RFC 9728) i
     `/.well-known/oauth-authorization-server` (RFC 8414). 401 sa `/api/mcp` vraća
     `WWW-Authenticate: Bearer … resource_metadata="…"`.
-  - Registracija klijenta: `POST /api/oauth/register` (RFC 7591, dynamic client registration).
+  - Registracija klijenta, dva načina (metadata ih oglašava oba):
+    - **Client ID Metadata Documents** (`client_id_metadata_document_supported: true`), preporučeni način u
+      2026-07-28: `client_id` je https URL, a server sam preuzme JSON s te adrese (vidi ispod).
+    - `POST /api/oauth/register` (RFC 7591, dynamic client registration). U 2026-07-28 je deprecated, ali
+      ostaje jer se claude.ai danas tako registruje.
   - Prijava i saglasnost: `GET /oauth/authorize` koristi postojeću Supabase prijavu; odluka ide na
     `POST /api/oauth/authorize`. Samo authorization code + PKCE S256, odgovor nosi `iss` (RFC 9207).
   - Tokeni: `POST /api/oauth/token` (`authorization_code`, `refresh_token`) i `POST /api/oauth/revoke`.
@@ -108,4 +139,33 @@ potvrde: klijent te pita prije svakog takvog poziva.
   prije.
 - Redirect URI: `https` bilo gdje (claude.ai koristi `https://claude.ai/api/mcp/auth_callback`), `http`
   samo za localhost, i custom sheme nativnih aplikacija (bez `javascript:`, `data:`, `file:` i sl.). URI u
-  zahtjevu mora se tačno poklapati s registrovanim.
+  zahtjevu mora se tačno poklapati s registrovanim. Jedini izuzetak je port kod `http://localhost` /
+  `127.0.0.1` / `[::1]`, koji smije biti bilo koji (RFC 8252).
+
+### Client ID Metadata Documents (CIMD)
+
+- Migracija `supabase/migrations/038_oauth_client_metadata_documents.sql` mora biti pokrenuta **prije**
+  deploya koda koji oglašava CIMD. Bez nje registracija i postojeći klijenti rade, ali prijava preko CIMD-a
+  ne bi radila.
+- Kada `client_id` počinje s `https://`, server preuzme dokument s tog URL-a (`src/lib/oauth/cimd.ts`).
+  - `client_id` u dokumentu mora biti identičan URL-u.
+  - `client_name` i `redirect_uris` su obavezni.
+  - Klijent mora biti javni (`none`): tajne i `client_secret_*` metode se odbijaju.
+- Preuzeti klijent se čuva u `oauth_clients` (`registration_type = 'metadata_document'`), pa grantovi i
+  tokeni pokazuju na njega. Kopija se koristi po HTTP cache headerima dokumenta, najmanje 1 minut i najviše
+  24 sata (bez headera 10 minuta). Nakon toga se dokument preuzima ponovo.
+- Ako ponovno preuzimanje ne uspije zbog mreže, timeouta, 5xx ili 429, koristi se zadnja dobra kopija.
+- Ako je dokument odbijen, prijava se odbija. Ako je `client_id` u dokumentu promijenjen, opozivaju se svi
+  grantovi tog klijenta.
+- Zaštita od SSRF-a (`src/lib/oauth/cimd-fetch.ts`):
+  - Samo `https`, samo podrazumijevani port, bez kredencijala, `.`/`..` segmenata i fragmenta. Nikad
+    adresa ovog servera.
+  - DNS se razriješi unaprijed. Ako bilo koja adresa nije javna (loopback, privatne, link-local, CGNAT,
+    multicast, dokumentacijske…), zahtjev se odbija. Konekcija ide baš na provjerenu adresu, pa DNS
+    rebinding ne prolazi.
+  - Redirect se ne prati. Limit je 5 s i 5 KB, a `Content-Type` mora biti JSON.
+- Dokument se preuzima samo za prijavljenog korisnika na `/oauth/authorize`. Token i revoke endpoint
+  prihvataju samo već poznate CIMD klijente. Anonimni zahtjev tako ne može natjerati server da preuzme
+  proizvoljan URL.
+- Ekran saglasnosti prikazuje host s kojeg je dokument došao („App published by claude.ai“). Za redirect na
+  localhost prikazuje i upozorenje.

@@ -7,9 +7,11 @@ import {
   AUTHORIZE_PARAM_NAMES,
   authorizationErrorRedirect,
   authorizeQueryString,
+  readAuthorizeParams,
   type AuthorizeParams,
 } from '@/lib/oauth/authorize';
-import { redirectTargetLabel } from '@/lib/oauth/clients';
+import { isClientIdMetadataUrl } from '@/lib/oauth/cimd';
+import { isLoopbackRedirectUri, redirectTargetLabel } from '@/lib/oauth/clients';
 import { oauthEndpoints } from '@/lib/oauth/config';
 import { loadAuthorizeRequest, loginRedirectPath } from '@/lib/oauth/consent';
 import { originFromHeaders } from '@/lib/oauth/origin';
@@ -46,6 +48,14 @@ function ErrorCard({ description }: { description: string }) {
 export default async function OAuthAuthorizePage({ searchParams }: { searchParams: SearchParams }) {
   const origin = originFromHeaders(headers());
 
+  // A client_id URL makes this server fetch that URL. Only for signed-in people, so the public
+  // authorization endpoint cannot be used to make it fetch arbitrary addresses.
+  const requested = readAuthorizeParams(searchParams).params;
+  if (isClientIdMetadataUrl(requested.client_id)) {
+    const { user } = await getAuthenticatedUser();
+    if (!user) redirect(loginRedirectPath(authorizeQueryString(requested)));
+  }
+
   let loaded: Awaited<ReturnType<typeof loadAuthorizeRequest>>;
   try {
     loaded = await loadAuthorizeRequest(createSupabaseOAuthStore(), searchParams, origin);
@@ -65,6 +75,9 @@ export default async function OAuthAuthorizePage({ searchParams }: { searchParam
 
   const { client, redirectUri } = validation.request;
   const clientName = client.client_name || 'An application';
+  // The name comes from the client itself; the host of a metadata document URL is what was verified.
+  const publishedBy = client.registration_type === 'metadata_document' ? new URL(client.client_id).host : null;
+  const toThisComputer = isLoopbackRedirectUri(redirectUri);
   const hidden: AuthorizeParams = { ...params, redirect_uri: redirectUri };
 
   return (
@@ -74,6 +87,11 @@ export default async function OAuthAuthorizePage({ searchParams }: { searchParam
         <h1 className="font-display text-3xl font-medium tracking-tight">
           Allow {clientName} to use BloomieVacation?
         </h1>
+        {publishedBy ? (
+          <p className="text-sm text-muted-foreground">
+            App published by <span className="font-medium text-foreground">{publishedBy}</span>
+          </p>
+        ) : null}
         <p className="text-sm text-muted-foreground">
           Signed in as <span className="font-medium text-foreground">{user.email}</span>
         </p>
@@ -91,6 +109,12 @@ export default async function OAuthAuthorizePage({ searchParams }: { searchParam
           <span className="font-medium text-foreground">{redirectTargetLabel(redirectUri)}</span>. You can disconnect
           the app in its settings at any time.
         </p>
+        {toThisComputer ? (
+          <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-foreground">
+            Access goes to an app running on this computer, not to a website. Any program on this computer can
+            claim to be {clientName}, so only continue if you started this connection yourself just now.
+          </p>
+        ) : null}
       </div>
 
       <form method="post" action="/api/oauth/authorize" className="mt-8 flex flex-col gap-3 sm:flex-row-reverse">

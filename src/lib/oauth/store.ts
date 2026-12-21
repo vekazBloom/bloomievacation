@@ -11,6 +11,14 @@ export type OAuthClientRecord = {
   token_endpoint_auth_method: TokenEndpointAuthMethod;
   software_id: string | null;
   software_version: string | null;
+  /**
+   * dynamic: registered through POST /api/oauth/register (RFC 7591), id `bvcl_…`.
+   * metadata_document: the client_id is an https URL whose Client ID Metadata Document was fetched.
+   */
+  registration_type: 'dynamic' | 'metadata_document';
+  /** Metadata documents only: when the document was last fetched, and until when that copy is used. */
+  metadata_fetched_at: string | null;
+  metadata_expires_at: string | null;
   created_at: string;
 };
 
@@ -65,6 +73,10 @@ export type ConsumeCodeResult =
 export interface OAuthStore {
   insertClient(client: OAuthClientRecord): Promise<void>;
   getClient(clientId: string): Promise<OAuthClientRecord | null>;
+  /** Inserts or replaces a client fetched from its Client ID Metadata Document (keyed by client_id). */
+  upsertMetadataDocumentClient(client: OAuthClientRecord): Promise<void>;
+  /** Revokes every grant of the client, and with them all their tokens. */
+  revokeClientGrants(clientId: string, now: string): Promise<void>;
 
   insertGrant(grant: OAuthGrantRecord): Promise<void>;
   getGrant(grantId: string): Promise<OAuthGrantRecord | null>;

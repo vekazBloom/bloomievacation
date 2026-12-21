@@ -65,11 +65,17 @@ async function handlePost(request: NextRequest) {
     return allowedTools;
   }
 
-  const result = await handleMcpPayload(payload, {
-    listTools: async () => (await getAllowedTools()).map(describeTool),
-    callTool: async (name, args) =>
-      callAllowedTool(await getAllowedTools(), ctx, name, args, { appUrl: getAppUrl() }),
-  });
+  // The headers carry the 2026-07-28 request metadata (MCP-Protocol-Version, Mcp-Method, Mcp-Name).
+  // Mcp-Session-Id and Last-Event-ID are ignored: this server has no sessions and no streams.
+  const result = await handleMcpPayload(
+    payload,
+    {
+      listTools: async () => (await getAllowedTools()).map(describeTool),
+      callTool: async (name, args) =>
+        callAllowedTool(await getAllowedTools(), ctx, name, args, { appUrl: getAppUrl() }),
+    },
+    request.headers
+  );
 
   if (result.status === 202) return new NextResponse(null, { status: 202 });
   return NextResponse.json(result.body, { status: result.status });

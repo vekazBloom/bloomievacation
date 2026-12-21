@@ -3,6 +3,7 @@
  * an `OAuthStore` so the whole flow can be tested without a database.
  */
 import { randomUUID } from 'node:crypto';
+import { resolveClient, type ClientResolveOptions } from './cimd';
 import { parseClientRegistration } from './clients';
 import {
   ACCESS_TOKEN_TTL_SECONDS,
@@ -61,6 +62,9 @@ export async function registerClient(store: OAuthStore, body: unknown, now = new
     client_id: clientId,
     client_secret_hash: secret?.hash ?? null,
     ...metadata,
+    registration_type: 'dynamic',
+    metadata_fetched_at: null,
+    metadata_expires_at: null,
     created_at: iso(now),
   };
   await store.insertClient(record);
@@ -151,10 +155,16 @@ export function parseBasicClientCredentials(header: string | null | undefined) {
   return { clientId, clientSecret };
 }
 
+/**
+ * Who is calling the token or revocation endpoint. A client_id URL (Client ID Metadata Document) is
+ * only accepted here once it has been through the authorization endpoint, which stored it; its
+ * document is fetched again when the stored copy has expired.
+ */
 export async function authenticateClient(
   store: OAuthStore,
   form: Record<string, string>,
-  authorizationHeader: string | null
+  authorizationHeader: string | null,
+  clientOptions: ClientResolveOptions = {}
 ): Promise<ClientAuth> {
   const basic = parseBasicClientCredentials(authorizationHeader);
   const invalid = (description: string): ClientAuth => ({
@@ -173,10 +183,22 @@ export async function authenticateClient(
   const clientId = basic?.clientId ?? form.client_id;
   if (!clientId) return invalid('Client authentication failed: no client_id.');
 
-  const client = await store.getClient(clientId);
-  if (!client) return invalid('Unknown client.');
+  const resolved = await resolveClient(store, clientId, { ...clientOptions, knownOnly: true });
+  if (!resolved.ok) {
+    if (resolved.reason === 'unavailable') {
+      // Draft CIMD §6.1: a transient failure to fetch the document may be reported as 503.
+      return { ok: false, result: oauthError(503, 'temporarily_unavailable', resolved.description) };
+    }
+    return invalid(resolved.reason === 'unknown' ? 'Unknown client.' : resolved.description);
+  }
+  const { client } = resolved;
 
-  if (client.client_secret_hash) {
+  if (client.registration_type === 'metadata_document') {
+    // Public client by definition: presenting a secret is an error (draft CIMD §5).
+    if (basic?.clientSecret || form.client_secret) {
+      return invalid('This client is public (token_endpoint_auth_method "none") and must not send a client secret.');
+    }
+  } else if (client.client_secret_hash) {
     const secret = basic?.clientSecret ?? form.client_secret;
     if (!secret || !safeEqual(hashOAuthSecret(secret), client.client_secret_hash)) {
       return invalid('Client authentication failed.');
@@ -349,7 +371,8 @@ export async function handleTokenRequest(
   store: OAuthStore,
   form: Record<string, string>,
   authorizationHeader: string | null,
-  now = new Date()
+  now = new Date(),
+  clientOptions: ClientResolveOptions = {}
 ): Promise<OAuthHttpResult> {
   const grantType = form.grant_type;
   if (!grantType) return oauthError(400, 'invalid_request', 'grant_type is required.');
@@ -357,7 +380,7 @@ export async function handleTokenRequest(
     return oauthError(400, 'unsupported_grant_type', `Unsupported grant_type: ${grantType}.`);
   }
 
-  const auth = await authenticateClient(store, form, authorizationHeader);
+  const auth = await authenticateClient(store, form, authorizationHeader, { now, ...clientOptions });
   if (!auth.ok) return auth.result;
 
   return grantType === 'authorization_code'
@@ -373,9 +396,10 @@ export async function handleRevocationRequest(
   store: OAuthStore,
   form: Record<string, string>,
   authorizationHeader: string | null,
-  now = new Date()
+  now = new Date(),
+  clientOptions: ClientResolveOptions = {}
 ): Promise<OAuthHttpResult> {
-  const auth = await authenticateClient(store, form, authorizationHeader);
+  const auth = await authenticateClient(store, form, authorizationHeader, { now, ...clientOptions });
   if (!auth.ok) return auth.result;
   if (!form.token) return oauthError(400, 'invalid_request', 'token is required.');
 

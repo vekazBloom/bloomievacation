@@ -13,18 +13,54 @@ function fail(action: string, error: { message: string } | null): never {
   throw new Error(`[oauth] ${action} failed: ${error?.message ?? 'unknown error'}`);
 }
 
+/** Rows written before 038 have no metadata-document columns: those are registered clients. */
+function toClientRecord(row: Partial<OAuthClientRecord> & Record<string, unknown>): OAuthClientRecord {
+  return {
+    ...(row as OAuthClientRecord),
+    registration_type: row.registration_type ?? 'dynamic',
+    metadata_fetched_at: row.metadata_fetched_at ?? null,
+    metadata_expires_at: row.metadata_expires_at ?? null,
+  };
+}
+
 /** Service-role access to the oauth_* tables (RLS on, no policies: nobody else can read them). */
 export function createSupabaseOAuthStore(db: AppSupabase = createServiceClient()): OAuthStore {
   return {
     async insertClient(client) {
-      const { error } = await db.from('oauth_clients').insert(client);
+      // Registered clients leave the metadata-document columns to their defaults, so registration
+      // keeps working on a database where 038_oauth_client_metadata_documents.sql has not run yet.
+      const { registration_type, metadata_fetched_at, metadata_expires_at, ...row } = client;
+      const { error } =
+        registration_type === 'dynamic'
+          ? await db.from('oauth_clients').insert(row)
+          : await db.from('oauth_clients').insert(client);
       if (error) fail('insert client', error);
     },
 
     async getClient(clientId) {
       const { data, error } = await db.from('oauth_clients').select('*').eq('client_id', clientId).maybeSingle();
       if (error) fail('read client', error);
-      return (data as OAuthClientRecord | null) ?? null;
+      return data ? toClientRecord(data as Partial<OAuthClientRecord> & Record<string, unknown>) : null;
+    },
+
+    async upsertMetadataDocumentClient(client) {
+      const { error } = await db.from('oauth_clients').upsert(client, { onConflict: 'client_id' });
+      if (error) fail('store metadata document client', error);
+    },
+
+    async revokeClientGrants(clientId, now) {
+      const { error: grantError } = await db
+        .from('oauth_grants')
+        .update({ revoked_at: now })
+        .eq('client_id', clientId)
+        .is('revoked_at', null);
+      if (grantError) fail('revoke client grants', grantError);
+      const { error: tokenError } = await db
+        .from('oauth_tokens')
+        .update({ revoked_at: now })
+        .eq('client_id', clientId)
+        .is('revoked_at', null);
+      if (tokenError) fail('revoke client tokens', tokenError);
     },
 
     async insertGrant(grant) {

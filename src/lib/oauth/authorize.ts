@@ -1,3 +1,4 @@
+import { redirectUriMatches } from './clients';
 import { canonicalResourceUri, OAUTH_SCOPE, resourceMatches } from './config';
 import { isValidS256Challenge } from './tokens';
 import type { OAuthClientRecord } from './store';
@@ -86,7 +87,7 @@ export function validateAuthorizeRequest(
 
   let redirectUri: string;
   if (params.redirect_uri) {
-    if (!client.redirect_uris.includes(params.redirect_uri)) {
+    if (!redirectUriMatches(client.redirect_uris, params.redirect_uri)) {
       return {
         ok: false,
         kind: 'show',
