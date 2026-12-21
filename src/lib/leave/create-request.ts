@@ -9,6 +9,7 @@ import {
 } from '@/lib/leave/entitlement-grants';
 import { fetchSickLeavePoolsForUser } from '@/lib/leave/sick-leave-pools';
 import { leaveRequestWithUserAvatarSelect } from '@/lib/leave/queries';
+import { assertProjectMember } from '@/lib/projects/membership';
 import { assertLeaveBalance } from '@/lib/leave/validate-request';
 import { isValidSickLeaveAttachmentPath } from '@/lib/security/attachment';
 import { createServiceClient } from '@/lib/supabase/server';
@@ -247,6 +248,10 @@ export async function createLeaveRequest(
     return { ok: false, error: 'Invalid payload', status: 400 };
   }
 
+  // The bot and MCP call this with the service-role client (no RLS), so check membership here.
+  const membership = await assertProjectMember(supabase, userId, parsed.data.projectId);
+  if (!membership.ok) return { ok: false, error: membership.error, status: membership.status };
+
   const result = await insertLeaveRequest(supabase, userId, parsed.data);
   if ('error' in result && result.error) {
     return { ok: false, error: result.error, status: result.status };
@@ -277,6 +282,9 @@ export async function previewLeaveRequest(
   if (!parsed.success) {
     return { ok: false, error: 'Neispravni podaci zahtjeva.' };
   }
+
+  const membership = await assertProjectMember(supabase, userId, parsed.data.projectId);
+  if (!membership.ok) return { ok: false, error: membership.error };
 
   let payload = { ...parsed.data };
 

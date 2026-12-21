@@ -1,0 +1,94 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { buildBotToolContext } from '@/lib/bot/tools';
+import { getUserBotCapabilities } from '@/lib/bot/user-context';
+import { authenticateApiToken } from '@/lib/mcp/auth';
+import { handleMcpPayload, JSON_RPC_ERRORS } from '@/lib/mcp/protocol';
+import { describeTool, type McpToolSpec } from '@/lib/mcp/catalog';
+import { allowedToolSpecs, callAllowedTool } from '@/lib/mcp/tools';
+
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+export const maxDuration = 60;
+
+const MAX_BODY_BYTES = 256 * 1024;
+
+function jsonRpcError(status: number, code: number, message: string, headers?: HeadersInit) {
+  return NextResponse.json({ jsonrpc: '2.0', id: null, error: { code, message } }, { status, headers });
+}
+
+/**
+ * Browsers always send Origin; MCP clients (Claude Code, mcp-remote) don't. Refusing foreign
+ * origins stops a web page from driving this endpoint with a token it somehow got hold of.
+ */
+function isAllowedOrigin(request: NextRequest) {
+  const origin = request.headers.get('origin');
+  if (!origin) return true;
+  const allowed = new Set([request.nextUrl.origin]);
+  for (const configured of [process.env.NEXT_PUBLIC_APP_URL, process.env.APP_URL]) {
+    if (!configured) continue;
+    try {
+      allowed.add(new URL(configured).origin);
+    } catch {
+      // ignore malformed env values
+    }
+  }
+  return allowed.has(origin);
+}
+
+export async function POST(request: NextRequest) {
+  if (!isAllowedOrigin(request)) {
+    return jsonRpcError(403, JSON_RPC_ERRORS.invalidRequest, 'Origin not allowed.');
+  }
+
+  const auth = await authenticateApiToken(request.headers.get('authorization'));
+  if (!auth.ok) {
+    return jsonRpcError(
+      401,
+      JSON_RPC_ERRORS.invalidRequest,
+      auth.reason === 'missing'
+        ? 'Missing API token. Create one under Profile → Claude (MCP) access and send it as "Authorization: Bearer <token>".'
+        : 'Invalid, expired or revoked API token. Create a new one under Profile → Claude (MCP) access.',
+      { 'WWW-Authenticate': 'Bearer realm="bloomievacation"' }
+    );
+  }
+
+  const raw = await request.text();
+  if (raw.length > MAX_BODY_BYTES) {
+    return jsonRpcError(413, JSON_RPC_ERRORS.invalidRequest, 'Request body too large.');
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return jsonRpcError(400, JSON_RPC_ERRORS.parseError, 'Body is not valid JSON.');
+  }
+
+  const userId = auth.userId;
+  const ctx = buildBotToolContext(userId);
+  // Permissions are looked up per request, so role changes apply immediately.
+  let allowedTools: McpToolSpec[] | null = null;
+  async function getAllowedTools() {
+    if (!allowedTools) {
+      const caps = await getUserBotCapabilities(ctx.supabase, userId);
+      allowedTools = allowedToolSpecs(caps.tiers);
+    }
+    return allowedTools;
+  }
+
+  const result = await handleMcpPayload(payload, {
+    listTools: async () => (await getAllowedTools()).map(describeTool),
+    callTool: async (name, args) => callAllowedTool(await getAllowedTools(), ctx, name, args),
+  });
+
+  if (result.status === 202) return new NextResponse(null, { status: 202 });
+  return NextResponse.json(result.body, { status: result.status });
+}
+
+function methodNotAllowed() {
+  // No server-initiated stream: this server only answers POSTed JSON-RPC.
+  return new NextResponse(null, { status: 405, headers: { Allow: 'POST' } });
+}
+
+export const GET = methodNotAllowed;
+export const DELETE = methodNotAllowed;

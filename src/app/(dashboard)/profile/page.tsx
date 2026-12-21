@@ -1,5 +1,6 @@
 import { ReligiousSelectionForm } from '@/components/profile/religious-selection-form';
 import { PhoneForm } from '@/components/profile/phone-form';
+import { McpAccessPanel } from '@/components/profile/mcp-access-panel';
 import { getDashboardSession } from '@/lib/auth/dashboard';
 import { RemoteImage } from '@/components/ui/remote-image';
 import { Card, CardContent } from '@/components/ui/card';
@@ -138,6 +139,20 @@ export default async function ProfilePage() {
               })}
             </ul>
           )}
+        </CardContent>
+      </Card>
+
+      <Card id="claude-mcp">
+        <div className="border-b border-border px-6 py-4">
+          <h2 className="font-display text-lg">Claude (MCP) access</h2>
+          <p className="text-sm text-muted-foreground">
+            Connect Claude Code or Claude Desktop to BloomieVacation. Claude can then check your balance, see who
+            is away, submit and cancel your requests and, if you lead a project, approve them. It acts as you, with
+            your permissions.
+          </p>
+        </div>
+        <CardContent className="p-6">
+          <McpAccessPanel appUrl={process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || null} />
         </CardContent>
       </Card>
 
