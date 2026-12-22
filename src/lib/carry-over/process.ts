@@ -2,7 +2,7 @@ import { sendCarryOverWarningEmail } from '@/lib/email/send';
 import { shouldSendEmail } from '@/lib/email/preferences';
 import { projectPath } from '@/lib/projects/paths';
 import { createInAppNotification } from '@/lib/notifications/in-app';
-import { getAnnualRemaining } from '@/lib/carry-over/remaining';
+import { getAnnualRemaining, getCarryOverRemainingForMembers } from '@/lib/carry-over/remaining';
 import { openAnnualGrantAfterYearReset } from '@/lib/leave/grant-year-reset';
 import type { AppSupabase } from '@/lib/supabase/app-client';
 import type { CarryOverPolicy } from '@/types/database';
@@ -123,8 +123,14 @@ export async function sendCarryOverWarnings(service: ServiceClient, today = new 
       .select('user_id, annual_leave_total, annual_leave_used, annual_leave_carried_over, users(name, email)')
       .eq('project_id', project.id);
 
+    const carryOver = await getCarryOverRemainingForMembers(service, year, members || []);
+    if (!carryOver.ok) {
+      console.error('sendCarryOverWarnings balances', project.id, carryOver.error);
+      continue;
+    }
+
     for (const member of members || []) {
-      const remaining = getAnnualRemaining(member);
+      const remaining = carryOver.remaining.get(member.user_id) ?? 0;
       if (remaining <= 0) continue;
 
       const { data: decision } = await service

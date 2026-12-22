@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { applyCarryOverDecision } from '@/lib/carry-over/decisions';
-import { getAnnualRemaining } from '@/lib/carry-over/remaining';
+import { getCarryOverRemaining } from '@/lib/carry-over/remaining';
 import { canManageProject, getCurrentUser } from '@/lib/projects/access';
 import { createServiceClient } from '@/lib/supabase/server';
 
@@ -40,13 +40,18 @@ export async function POST(request: NextRequest) {
   }
   if (!membership) return NextResponse.json({ error: 'Membership not found' }, { status: 404 });
 
-  const remainingDays = getAnnualRemaining(membership);
+  const remaining = await getCarryOverRemaining(service, parsed.data.year, {
+    user_id: targetUserId,
+    ...membership,
+  });
+  if (!remaining.ok) return NextResponse.json({ error: remaining.error }, { status: remaining.status });
+
   const { data, error } = await applyCarryOverDecision(service, {
     projectId: parsed.data.projectId,
     userId: targetUserId,
     year: parsed.data.year,
     decision: parsed.data.decision,
-    remainingDays,
+    remainingDays: remaining.remainingDays,
     decidedBy: user.id,
   });
 

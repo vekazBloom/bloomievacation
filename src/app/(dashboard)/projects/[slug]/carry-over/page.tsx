@@ -3,6 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { CarryOverPanel } from '@/components/projects/carry-over-panel';
 import { Button } from '@/components/ui/button';
+import { getCarryOverRemaining } from '@/lib/carry-over/remaining';
 import { getCurrentUser } from '@/lib/projects/access';
 import { projectPath } from '@/lib/projects/paths';
 import { getProjectBySlug } from '@/lib/projects/resolve';
@@ -25,10 +26,9 @@ export default async function CarryOverPage({ params }: { params: { slug: string
   if (!membership) notFound();
 
   const year = new Date().getFullYear();
-  const remaining =
-    Number(membership.annual_leave_total || 0) +
-    Number(membership.annual_leave_carried_over || 0) -
-    Number(membership.annual_leave_used || 0);
+  const carryOver = await getCarryOverRemaining(supabase, year, { user_id: user.id, ...membership });
+  if (!carryOver.ok) throw new Error(carryOver.error);
+  const remaining = carryOver.remainingDays;
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 animate-fade-in">

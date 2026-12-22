@@ -1,4 +1,4 @@
-import { getAnnualRemaining } from '@/lib/carry-over/remaining';
+import { getCarryOverRemaining } from '@/lib/carry-over/remaining';
 import { assertProjectMember, isProjectAdmin } from '@/lib/projects/membership';
 import type { AppSupabase } from '@/lib/supabase/app-client';
 
@@ -67,10 +67,13 @@ export async function getCarryOverEligibility(
     .eq('year', year)
     .maybeSingle();
 
+  const carryOver = await getCarryOverRemaining(supabase, year, { user_id: subjectId, ...membership });
+  if (!carryOver.ok) return carryOver;
+
   return {
     ok: true as const,
     year,
-    remainingDays: getAnnualRemaining(membership),
+    remainingDays: carryOver.remainingDays,
     existingDecision: existing?.decision ?? null,
   };
 }

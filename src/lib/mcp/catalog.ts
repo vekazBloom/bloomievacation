@@ -77,7 +77,9 @@ const READ_TOOL_TEXT = {
   },
   get_carry_over_decisions: {
     title: 'My carry-over decisions',
-    description: 'Your year-end decisions about unused annual days (transferred or lost), optionally for one project.',
+    description:
+      'Your year-end decisions about unused annual days (transferred or lost), optionally for one project. ' +
+      'remainingDays is the number recorded when the decision was saved.',
   },
   list_annual_fund_definitions: {
     title: 'Annual fund templates',
@@ -284,7 +286,8 @@ const ACTION_SPECS = {
     title: 'Decide year-end carry-over',
     description:
       'Decide what happens to your unused annual days for a year in one project: "transferred" moves them ' +
-      'to next year, "lost" gives them up. Confirm with the user first; "lost" cannot be undone.',
+      'to next year, "lost" gives them up. The days recorded are what is left in your annual fund for that ' +
+      'year, the "remaining" get_leave_balance shows for it. Confirm with the user first; "lost" cannot be undone.',
     inputSchema: botSchema('preview_carry_over_decision'),
     annotations: write('Decide year-end carry-over', { destructiveHint: true, idempotentHint: false }),
     tier: 'base',

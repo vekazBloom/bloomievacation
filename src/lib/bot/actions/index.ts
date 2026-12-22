@@ -3,7 +3,7 @@ import { applyCarryOverDecision } from '@/lib/carry-over/decisions';
 import { buildInviteRoleSummary } from '@/lib/email/format';
 import { sendInviteReceivedEmail } from '@/lib/email/send';
 import { notifyRequestCancelled } from '@/lib/leave/notify';
-import { getAnnualRemaining } from '@/lib/carry-over/remaining';
+import { getCarryOverRemaining } from '@/lib/carry-over/remaining';
 import { syncReligiousLeaveRequests } from '@/lib/religious/sync';
 import { isProjectAdmin } from '@/lib/projects/membership';
 import { createServiceClient } from '@/lib/supabase/server';
@@ -164,7 +164,9 @@ export async function previewCarryOverDecision(
 
   if (!membership) return { ok: false as const, error: 'Članstvo nije pronađeno.', status: 404 };
 
-  const remaining = getAnnualRemaining(membership);
+  const carryOver = await getCarryOverRemaining(supabase, year, { user_id: userId, ...membership });
+  if (!carryOver.ok) return carryOver;
+  const remaining = carryOver.remainingDays;
   const label = decision === 'transferred' ? 'prenesi' : 'izgubi';
   const summary =
     `Carry-over odluka za ${year}\n` +
