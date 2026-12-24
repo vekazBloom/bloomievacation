@@ -1,3 +1,4 @@
+import { runInBackground } from '@/lib/background';
 import { previewReviewLeaveRequest } from '@/lib/bot/review-leave';
 import { applyCarryOverDecision } from '@/lib/carry-over/decisions';
 import { buildInviteRoleSummary } from '@/lib/email/format';
@@ -60,17 +61,19 @@ export async function confirmCancelLeaveRequest(userId: string, requestId: strin
   });
 
   const request = preview.request;
-  await notifyRequestCancelled(supabase, {
-    requestId,
-    projectId: request.project_id,
-    employeeUserId: request.user_id,
-    cancelledByUserId: userId,
-    leaveType: request.type,
-    startDate: request.start_date,
-    endDate: request.end_date,
-    workingDays: Number(request.working_days_count ?? 0),
-    previousStatus: request.status,
-  });
+  runInBackground('leave cancellation notices', () =>
+    notifyRequestCancelled(supabase, {
+      requestId,
+      projectId: request.project_id,
+      employeeUserId: request.user_id,
+      cancelledByUserId: userId,
+      leaveType: request.type,
+      startDate: request.start_date,
+      endDate: request.end_date,
+      workingDays: Number(request.working_days_count ?? 0),
+      previousStatus: request.status,
+    })
+  );
 
   return { ok: true as const, message: '✅ Zahtjev je otkazan.' };
 }

@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout';
+
 type JiraSearchResponse = {
   total: number;
   issues: Array<{
@@ -57,15 +59,24 @@ async function jiraFetch<T>(
   init?: RequestInit
 ): Promise<T> {
   const site = normalizeSiteUrl(config.siteUrl);
-  const response = await fetch(`${site}${path}`, {
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      Authorization: authHeader(config.jiraEmail, config.jiraApiToken),
-      ...(init?.headers || {}),
+  // Every Jira call here only reads (search is a POST, but changes nothing), so retrying is safe.
+  const response = await fetchWithTimeout(
+    `${site}${path}`,
+    {
+      ...init,
+      headers: {
+        Accept: 'application/json',
+        Authorization: authHeader(config.jiraEmail, config.jiraApiToken),
+        ...(init?.headers || {}),
+      },
+      cache: 'no-store',
     },
-    cache: 'no-store',
-  });
+    {
+      timeoutMs: 15_000,
+      timeoutMessage: 'Jira did not respond in time. Please try again.',
+      retries: 2,
+    }
+  );
 
   if (!response.ok) {
     const body = await response.text().catch(() => '');

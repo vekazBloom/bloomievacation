@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout';
+
 const TELEGRAM_API = 'https://api.telegram.org';
 
 export type InlineKeyboardButton = {
@@ -24,11 +26,15 @@ function getBotToken() {
 
 async function telegramFetch<T>(method: string, body: Record<string, unknown>): Promise<T> {
   const token = getBotToken();
-  const response = await fetch(`${TELEGRAM_API}/bot${token}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const response = await fetchWithTimeout(
+    `${TELEGRAM_API}/bot${token}/${method}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    { timeoutMs: 10_000, timeoutMessage: `Telegram API ${method} timed out` }
+  );
   const payload = (await response.json().catch(() => ({}))) as {
     ok?: boolean;
     description?: string;

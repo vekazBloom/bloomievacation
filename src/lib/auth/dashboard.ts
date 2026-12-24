@@ -1,5 +1,6 @@
 import { cache } from 'react';
 import { unstable_cache } from 'next/cache';
+import { createMissingUserRow, readUserProfile } from '@/lib/auth/profile';
 import { createClient } from '@/lib/supabase/server';
 
 type DashboardProject = {
@@ -30,20 +31,31 @@ export const getAuthenticatedUser = cache(async () => {
 /** Cache tag used to invalidate the profile when the user updates their info. */
 export const USER_PROFILE_CACHE_TAG = 'user-profile';
 
+class MissingProfileError extends Error {}
+
 /**
  * Fetch the user's profile row with a short cross-request cache so repeated
  * navigations don't hit the DB every time. Invalidated on profile updates.
+ *
+ * Only a row that was found is cached: throwing keeps a missing row (a brand-new user)
+ * or a failed read out of the cache.
  */
-const getCachedUserProfile = (userId: string) =>
-  unstable_cache(
-    async () => {
-      const supabase = createClient();
-      const { data } = await supabase.from('users').select('*').eq('id', userId).maybeSingle();
-      return data;
-    },
-    [`user-profile-${userId}`],
-    { revalidate: 60, tags: [USER_PROFILE_CACHE_TAG, `user-profile-${userId}`] }
-  )();
+async function getCachedUserProfile(userId: string) {
+  try {
+    return await unstable_cache(
+      async () => {
+        const profile = await readUserProfile(createClient(), userId);
+        if (!profile) throw new MissingProfileError();
+        return profile;
+      },
+      [`user-profile-${userId}`],
+      { revalidate: 60, tags: [USER_PROFILE_CACHE_TAG, `user-profile-${userId}`] }
+    )();
+  } catch (error) {
+    if (error instanceof MissingProfileError) return null;
+    throw error;
+  }
+}
 
 export const getDashboardSession = cache(async () => {
   const { supabase, user } = await getAuthenticatedUser();
@@ -61,11 +73,7 @@ export const getDashboardSession = cache(async () => {
   ]);
 
   if (!profile) {
-    await supabase.from('users').upsert({
-      id: user.id,
-      email: user.email!,
-      name: (user.user_metadata?.name as string) || user.email!.split('@')[0],
-    });
+    await createMissingUserRow(supabase, user);
   }
 
   const projects =

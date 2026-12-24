@@ -12,6 +12,7 @@ import {
 } from '@/lib/bot/tools';
 import type { OpenAITool } from '@/lib/bot/tools/definitions';
 import { buildUserContextBlock } from '@/lib/bot/user-context';
+import { fetchWithTimeout } from '@/lib/http/fetch-with-timeout';
 import type { CreateLeaveRequestInput } from '@/lib/leave/create-request';
 import { createServiceClient } from '@/lib/supabase/server';
 import type { ProjectRole } from '@/types/database';
@@ -78,20 +79,27 @@ function getOpenAIKey() {
 }
 
 async function callOpenAI(messages: OpenAIMessage[], tools: OpenAITool[]) {
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${getOpenAIKey()}`,
-      'Content-Type': 'application/json',
+  const response = await fetchWithTimeout(
+    'https://api.openai.com/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${getOpenAIKey()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
+        messages,
+        tools,
+        tool_choice: 'auto',
+        temperature: 0.3,
+      }),
     },
-    body: JSON.stringify({
-      model: process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini',
-      messages,
-      tools,
-      tool_choice: 'auto',
-      temperature: 0.3,
-    }),
-  });
+    {
+      timeoutMs: 20_000,
+      timeoutMessage: 'Asistent trenutno ne odgovara. Pokušajte ponovo za koji trenutak.',
+    }
+  );
 
   const payload = (await response.json().catch(() => ({}))) as {
     error?: { message?: string };

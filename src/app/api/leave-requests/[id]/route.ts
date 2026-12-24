@@ -10,6 +10,7 @@ import {
   allocationsChangeGrantSet,
   resolveDateEditAllocations,
 } from '@/lib/leave/resolve-date-edit-allocations';
+import { runInBackground } from '@/lib/background';
 import { reviewLeaveRequest } from '@/lib/leave/review-request';
 import { assertLeaveBalance } from '@/lib/leave/validate-request';
 import { canEditMemberLeaveBalances, canReviewLeave, getCurrentUser } from '@/lib/projects/access';
@@ -275,53 +276,55 @@ export async function PATCH(
     const service = createServiceClient();
     const projectName = (existing.projects as { name?: string } | null)?.name || 'Project';
 
-    if (datesChanged && !statusChanged) {
-      const { data: editor } = await supabase
-        .from('users')
-        .select('name')
-        .eq('id', user.id)
-        .maybeSingle();
+    runInBackground('leave decision notices', async () => {
+      if (datesChanged && !statusChanged) {
+        const { data: editor } = await service
+          .from('users')
+          .select('name')
+          .eq('id', user.id)
+          .maybeSingle();
 
-      await notifyRequestDatesChanged(service, {
-        requestId: params.id,
-        projectId: existing.project_id,
-        projectName,
-        employeeUserId: existing.user_id,
-        editorUserId: user.id,
-        editorName: editor?.name || 'A reviewer',
-        leaveType: existing.type,
-        previousStartDate: existing.start_date,
-        previousEndDate: existing.end_date,
-        startDate,
-        endDate,
-        previousWorkingDays: Number(existing.working_days_count),
-        workingDays,
-      });
-    } else {
-      await notifyRequestDecision(service, {
-        requestId: params.id,
-        projectId: existing.project_id,
-        projectName,
-        employeeUserId: existing.user_id,
-        leaveType: existing.type,
-        startDate,
-        endDate,
-        status,
-        reason: parsed.data.decisionNote ?? undefined,
-      });
-    }
-
-    if (status === 'approved') {
-      const fwd = await sendLeaveApprovalForwardCopies(service, {
-        approverUserId: user.id,
-        leaveRequestId: params.id,
-        /** New dates invalidate any copy already forwarded for the old ones. */
-        resend: datesChanged,
-      });
-      if (fwd.error) {
-        console.error('[leave-approval-forward]', fwd.error);
+        await notifyRequestDatesChanged(service, {
+          requestId: params.id,
+          projectId: existing.project_id,
+          projectName,
+          employeeUserId: existing.user_id,
+          editorUserId: user.id,
+          editorName: editor?.name || 'A reviewer',
+          leaveType: existing.type,
+          previousStartDate: existing.start_date,
+          previousEndDate: existing.end_date,
+          startDate,
+          endDate,
+          previousWorkingDays: Number(existing.working_days_count),
+          workingDays,
+        });
+      } else {
+        await notifyRequestDecision(service, {
+          requestId: params.id,
+          projectId: existing.project_id,
+          projectName,
+          employeeUserId: existing.user_id,
+          leaveType: existing.type,
+          startDate,
+          endDate,
+          status,
+          reason: parsed.data.decisionNote ?? undefined,
+        });
       }
-    }
+
+      if (status === 'approved') {
+        const fwd = await sendLeaveApprovalForwardCopies(service, {
+          approverUserId: user.id,
+          leaveRequestId: params.id,
+          /** New dates invalidate any copy already forwarded for the old ones. */
+          resend: datesChanged,
+        });
+        if (fwd.error) {
+          console.error('[leave-approval-forward]', fwd.error);
+        }
+      }
+    });
 
     return NextResponse.json({ request: data });
   }
@@ -351,17 +354,19 @@ export async function PATCH(
       snapshot: data,
     });
 
-    await notifyRequestCancelled(createServiceClient(), {
-      requestId: params.id,
-      projectId: existing.project_id,
-      employeeUserId: existing.user_id,
-      cancelledByUserId: user.id,
-      leaveType: existing.type,
-      startDate: existing.start_date,
-      endDate: existing.end_date,
-      workingDays: Number(existing.working_days_count ?? 0),
-      previousStatus: existing.status,
-    });
+    runInBackground('leave cancellation notices', () =>
+      notifyRequestCancelled(createServiceClient(), {
+        requestId: params.id,
+        projectId: existing.project_id,
+        employeeUserId: existing.user_id,
+        cancelledByUserId: user.id,
+        leaveType: existing.type,
+        startDate: existing.start_date,
+        endDate: existing.end_date,
+        workingDays: Number(existing.working_days_count ?? 0),
+        previousStatus: existing.status,
+      })
+    );
 
     return NextResponse.json({ request: data });
   }
@@ -467,15 +472,17 @@ export async function PATCH(
 
   const service = createServiceClient();
   const { data: editor } = await supabase.from('users').select('name').eq('id', user.id).maybeSingle();
-  await notifyRequestEdited(service, {
-    requestId: params.id,
-    projectId: existing.project_id,
-    projectName: (existing.projects as { name?: string } | null)?.name || 'Project',
-    editorName: editor?.name || 'Employee',
-    leaveType: existing.type,
-    startDate,
-    endDate,
-  });
+  runInBackground('leave edit notices', () =>
+    notifyRequestEdited(service, {
+      requestId: params.id,
+      projectId: existing.project_id,
+      projectName: (existing.projects as { name?: string } | null)?.name || 'Project',
+      editorName: editor?.name || 'Employee',
+      leaveType: existing.type,
+      startDate,
+      endDate,
+    })
+  );
 
   return NextResponse.json({ request: data });
 }

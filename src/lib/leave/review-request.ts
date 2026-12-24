@@ -1,3 +1,4 @@
+import { runInBackground } from '@/lib/background';
 import { notifyRequestDecision } from '@/lib/leave/notify';
 import { assertLeaveBalance } from '@/lib/leave/validate-request';
 import { sendLeaveApprovalForwardCopies } from '@/lib/leave/approval-forward-email';
@@ -111,27 +112,29 @@ export async function reviewLeaveRequest(
   });
 
   const service = createServiceClient();
-  await notifyRequestDecision(service, {
-    requestId,
-    projectId: existing.project_id,
-    projectName: (existing.projects as { name?: string } | null)?.name || 'Project',
-    employeeUserId: existing.user_id,
-    leaveType: existing.type,
-    startDate: existing.start_date,
-    endDate: existing.end_date,
-    status,
-    reason: decisionNote ?? undefined,
-  });
-
-  if (status === 'approved') {
-    const fwd = await sendLeaveApprovalForwardCopies(service, {
-      approverUserId: reviewerId,
-      leaveRequestId: requestId,
+  runInBackground('leave decision notices', async () => {
+    await notifyRequestDecision(service, {
+      requestId,
+      projectId: existing.project_id,
+      projectName: (existing.projects as { name?: string } | null)?.name || 'Project',
+      employeeUserId: existing.user_id,
+      leaveType: existing.type,
+      startDate: existing.start_date,
+      endDate: existing.end_date,
+      status,
+      reason: decisionNote ?? undefined,
     });
-    if (fwd.error) {
-      console.error('[leave-approval-forward]', fwd.error);
+
+    if (status === 'approved') {
+      const fwd = await sendLeaveApprovalForwardCopies(service, {
+        approverUserId: reviewerId,
+        leaveRequestId: requestId,
+      });
+      if (fwd.error) {
+        console.error('[leave-approval-forward]', fwd.error);
+      }
     }
-  }
+  });
 
   return { ok: true, request: data as Record<string, unknown> };
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { runInBackground } from '@/lib/background';
 import { notifyRequestSubmitted } from '@/lib/leave/notify';
 import {
   fetchAnnualGrantSplitHints,
@@ -187,16 +188,18 @@ async function insertLeaveRequest(
     .eq('id', userId)
     .maybeSingle();
 
-  await notifyRequestSubmitted(service, {
-    projectId,
-    requestId: requestRow.id,
-    employeeName: employee?.name || 'Employee',
-    employeeEmail: employee?.email || '',
-    projectName: (requestRow.projects as { name?: string } | null)?.name || 'Project',
-    leaveType: type as LeaveType,
-    startDate,
-    endDate,
-  });
+  runInBackground('leave request notices', () =>
+    notifyRequestSubmitted(service, {
+      projectId,
+      requestId: requestRow.id,
+      employeeName: employee?.name || 'Employee',
+      employeeEmail: employee?.email || '',
+      projectName: (requestRow.projects as { name?: string } | null)?.name || 'Project',
+      leaveType: type as LeaveType,
+      startDate,
+      endDate,
+    })
+  );
 
   return { request: requestRow };
 }

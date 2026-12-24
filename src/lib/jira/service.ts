@@ -1,6 +1,7 @@
 import { unstable_cache } from 'next/cache';
 import { createClient, createServiceClient } from '@/lib/supabase/server';
 import { USER_PROFILE_CACHE_TAG } from '@/lib/auth/dashboard';
+import { readUserProfile } from '@/lib/auth/profile';
 import {
   countIssues,
   getBoardSprints,
@@ -128,13 +129,8 @@ export async function getAuthedProfile() {
   // Reuse the same per-user cache as getDashboardSession so a single request
   // that hits both the dashboard layout and a Jira API route only reads the
   // profile row once.
-  const { data: profile } = await unstable_cache(
-    async () =>
-      supabase
-        .from('users')
-        .select('id, email, is_system_admin')
-        .eq('id', user.id)
-        .maybeSingle(),
+  const profile = await unstable_cache(
+    async () => readUserProfile(supabase, user.id, 'id, email, is_system_admin'),
     [`user-profile-jira-${user.id}`],
     { revalidate: 60, tags: [USER_PROFILE_CACHE_TAG, `user-profile-${user.id}`] }
   )();
