@@ -62,8 +62,8 @@ export function ProjectAnnualPolicyMilestones({
       <div>
         <h3 className="text-sm font-semibold text-foreground">Upcoming (from today)</h3>
         <p className="text-xs text-muted-foreground mt-0.5">
-          Dates update as you edit month/day fields. The reset date is when the year-reset job runs;
-          accrual month/day is stored on each new fund as <code className="text-xs">valid_from</code>.
+          Dates update as you edit month/day fields. The new year&apos;s fund opens on the accrual
+          date; days left in last year&apos;s fund are carried over or given up on the reset date.
         </p>
       </div>
       <ul className="grid gap-3 sm:grid-cols-2 text-sm">

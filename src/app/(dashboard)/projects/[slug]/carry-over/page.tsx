@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { CarryOverPanel } from '@/components/projects/carry-over-panel';
 import { Button } from '@/components/ui/button';
 import { getCarryOverRemaining } from '@/lib/carry-over/remaining';
+import { isoDate, nextReset } from '@/lib/carry-over/schedule';
 import { getCurrentUser } from '@/lib/projects/access';
 import { projectPath } from '@/lib/projects/paths';
 import { getProjectBySlug } from '@/lib/projects/resolve';
@@ -25,7 +26,15 @@ export default async function CarryOverPage({ params }: { params: { slug: string
     .maybeSingle();
   if (!membership) notFound();
 
-  const year = new Date().getFullYear();
+  const { data: schedule, error: scheduleError } = await supabase
+    .from('projects')
+    .select('year_reset_month, year_reset_day, annual_accrual_month, annual_accrual_day')
+    .eq('id', projectId)
+    .single();
+  if (scheduleError) throw new Error(scheduleError.message);
+
+  // The year the next reset closes: with a July reset, that is still last year in the spring.
+  const year = nextReset(schedule, isoDate(new Date())).closingYear;
   const carryOver = await getCarryOverRemaining(supabase, year, { user_id: user.id, ...membership });
   if (!carryOver.ok) throw new Error(carryOver.error);
   const remaining = carryOver.remainingDays;

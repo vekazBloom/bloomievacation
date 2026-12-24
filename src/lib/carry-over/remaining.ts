@@ -15,7 +15,7 @@ type Failure = { ok: false; error: string; status: number };
 
 /**
  * Allowance minus the project's `annual_leave_used` counter. That counter counts every approved
- * annual day in the project, whichever fund paid for it, and is only reset by the year-reset job,
+ * annual day in the project, whichever fund paid for it, and only starts over when a year opens,
  * so it is just the fallback for people with no leave balance set up.
  */
 export function getAnnualRemaining(membership: AnnualBalanceRow) {
