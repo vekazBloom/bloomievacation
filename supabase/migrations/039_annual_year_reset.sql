@@ -5,8 +5,8 @@
 -- Called by /api/cron/year-reset. Both take p_dry_run (default TRUE): it returns the same report
 -- and writes nothing. Both are safe to run again.
 --
--- The change is additive: nothing already deployed calls these functions. Run it before deploying
--- the code that does.
+-- The change is additive. Only /api/cron/year-reset calls these functions: until this has run, a
+-- step that is due there fails (500) and changes nothing. Everything else works as before.
 
 -- One row per person and closed year. It is what makes closing happen once: a person on two
 -- projects, or a job that runs twice, must not get the days twice.
@@ -100,19 +100,25 @@ BEGIN
         v_days := v_adopted;
       ELSE
         v_status := 'opened';
-        SELECT COALESCE(
-          (SELECT annual_leave_total FROM public.user_leave_balances WHERE user_id = v_user),
-          (SELECT MAX(annual_leave_total) FROM public.project_members WHERE user_id = v_user),
-          0
-        ) INTO v_days;
+        -- The yearly total shown and edited on Manage members. When the person's projects differ, the
+        -- highest one counts, as it does for the fund itself.
+        SELECT COALESCE(MAX(pm.annual_leave_total), 0) INTO v_days
+        FROM public.project_members pm
+        JOIN public.projects p ON p.id = pm.project_id
+        WHERE pm.user_id = v_user AND p.is_archived IS NOT TRUE;
       END IF;
 
       IF NOT p_dry_run THEN
-        -- Older funds: undated ones become last year's, open-ended ones end before this year starts.
+        -- Older funds: the undated "Legacy" one becomes last year's, open-ended ones end before this
+        -- year starts. Extra funds from an undated template are undated on purpose: left alone.
         UPDATE public.annual_entitlement_grants
         SET grant_year = COALESCE(grant_year, p_year - 1),
             valid_to = COALESCE(valid_to, GREATEST(valid_from, p_accrual_date - 1))
-        WHERE user_id = v_user AND (grant_year IS NULL OR grant_year < p_year);
+        WHERE user_id = v_user
+          AND (
+            grant_year < p_year
+            OR (grant_year IS NULL AND (source = 'legacy_migration' OR definition_id IS NULL))
+          );
 
         UPDATE public.annual_entitlement_grants
         SET source = 'grant'
@@ -196,7 +202,8 @@ $$;
 --                through annual_leave_carried_over, so no day exists twice.
 --   lost:        the old fund shrinks to what was used.
 --   undecided:   (policy 'ask' and no decision) nothing is changed; it is only reported.
--- Funds are shared across projects, so the person's latest decision on any project counts.
+-- Funds are shared across projects, so the person's latest decision on any project counts, and
+-- without one the policies of all their projects do.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.close_annual_year(
   p_project_id UUID,
@@ -209,7 +216,6 @@ SECURITY INVOKER
 SET search_path = ''
 AS $$
 DECLARE
-  v_policy TEXT;
   v_user UUID;
   v_left NUMERIC;
   v_outcome TEXT;
@@ -217,12 +223,14 @@ DECLARE
   v_new_fund_open BOOLEAN;
   v_members JSONB := '[]'::JSONB;
 BEGIN
-  SELECT carry_over_policy::TEXT INTO v_policy FROM public.projects WHERE id = p_project_id;
-
   FOR v_user IN
     SELECT user_id FROM public.project_members WHERE project_id = p_project_id ORDER BY user_id
   LOOP
     PERFORM pg_advisory_xact_lock(hashtextextended('annual-year:' || v_user::TEXT, 0));
+    IF NOT p_dry_run THEN
+      -- A booking locks the fund it is charged to (foreign key), so it waits for this or is counted.
+      PERFORM 1 FROM public.annual_entitlement_grants WHERE user_id = v_user FOR UPDATE;
+    END IF;
     v_left := NULL;
 
     v_new_fund_open := EXISTS (
@@ -260,8 +268,14 @@ BEGIN
           )), 0) AS reserved
         FROM public.annual_entitlement_grants g
         WHERE g.user_id = v_user
-          -- Undated funds become last year's when the new year opens; a preview may run before that.
-          AND (g.grant_year = p_year OR (g.grant_year IS NULL AND NOT v_new_fund_open))
+          AND (
+            g.grant_year = p_year
+            -- Only in a preview: opening the new year gives these funds their year.
+            OR (
+              g.grant_year IS NULL AND NOT v_new_fund_open
+              AND (g.source = 'legacy_migration' OR g.definition_id IS NULL)
+            )
+          )
         GROUP BY COALESCE(g.definition_id, g.id)
       ) pool;
 
@@ -272,10 +286,14 @@ BEGIN
       LIMIT 1;
 
       IF v_outcome IS NULL THEN
-        v_outcome := CASE v_policy
-          WHEN 'auto_transfer' THEN 'transferred'
-          WHEN 'auto_lose' THEN 'lost'
-        END;
+        -- No decision, so the policy. Days are only given up when all the person's projects say so.
+        SELECT CASE
+          WHEN BOOL_OR(p.carry_over_policy = 'auto_transfer') THEN 'transferred'
+          WHEN BOOL_AND(COALESCE(p.carry_over_policy = 'auto_lose', FALSE)) THEN 'lost'
+        END INTO v_outcome
+        FROM public.project_members pm
+        JOIN public.projects p ON p.id = pm.project_id
+        WHERE pm.user_id = v_user AND p.is_archived IS NOT TRUE;
       END IF;
 
       IF v_left = 0 THEN

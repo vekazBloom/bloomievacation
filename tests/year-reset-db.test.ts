@@ -220,6 +220,54 @@ dbTest('the policy decides for people who did not, and the latest decision wins'
   assert.deepEqual(outcomes(july, 'close', 'B')[BORIS], ['lost', 20]);
 });
 
+dbTest('without a decision, days are only given up when all the person\'s projects say so', async () => {
+  const policies = (a: string, b: string) =>
+    db.sql(`UPDATE public.projects SET carry_over_policy = '${a}' WHERE id = '${A}';
+            UPDATE public.projects SET carry_over_policy = '${b}' WHERE id = '${B}';`);
+  member(ANA, [A, B], 22);
+  template2027();
+  await reset('2027-01-01');
+  for (const [a, b, expected] of [
+    ['auto_lose', 'ask', 'undecided'],
+    ['ask', 'auto_lose', 'undecided'],
+    ['auto_lose', 'auto_transfer', 'transferred'],
+    ['auto_transfer', 'auto_lose', 'transferred'],
+    ['auto_lose', 'auto_lose', 'lost'],
+  ]) {
+    policies(a, b);
+    const preview = await reset('2027-07-01', true);
+    assert.deepEqual(outcomes(preview, 'close', 'A')[ANA], [expected, 22], `${a} + ${b}`);
+    assert.deepEqual(outcomes(preview, 'close', 'B')[ANA], [expected, 22], `${a} + ${b}`);
+  }
+});
+
+dbTest('the new fund gets the total from Manage members, not the global balance row', async () => {
+  member(ANA, [A], 8);
+  member(BORIS, [A, B], 22);
+  template2027();
+  // The global row was created with the default before anyone set Ana's total.
+  db.sql(`UPDATE public.user_leave_balances SET annual_leave_total = 20 WHERE user_id = '${ANA}';
+          UPDATE public.project_members SET annual_leave_total = 24 WHERE user_id = '${BORIS}' AND project_id = '${B}';`);
+  const january = outcomes(await reset('2027-01-01'), 'open');
+  assert.deepEqual(january, { [ANA]: ['opened', 8], [BORIS]: ['opened', 24] });
+  assert.deepEqual(funds(ANA, '2027-01-02')['Godisnji 2027'], [8, 0, 8]);
+  assert.deepEqual(funds(BORIS, '2027-01-02')['Godisnji 2027'], [24, 0, 24]);
+});
+
+dbTest('an extra fund from an undated template stays open and is not closed with the year', async () => {
+  const extra = id(99);
+  member(ANA, [A], 22);
+  template2027();
+  db.sql(`INSERT INTO public.annual_fund_definitions (id, label, valid_from, sort_order) VALUES ('${extra}','Extra','2020-01-01',9);
+    INSERT INTO public.annual_entitlement_grants (project_id, user_id, label, days_allocated, valid_from, source, definition_id)
+      VALUES ('${A}','${ANA}','Extra',5,'2020-01-01','grant','${extra}');`);
+  decide(ANA, A, 'lost');
+  assert.deepEqual(outcomes(await reset('2027-07-01', true), 'close')[ANA], ['lost', 22]);
+  await reset('2027-01-01');
+  assert.deepEqual(outcomes(await reset('2027-07-01'), 'close')[ANA], ['lost', 22]);
+  assert.deepEqual(funds(ANA), { Extra: [5, 0, 5], 'Godisnji 2026': [0, 0, 0], 'Godisnji 2027': [22, 0, 22] });
+});
+
 dbTest('days in pending requests stay with the old fund', async () => {
   member(ANA, [A], 22);
   template2027();

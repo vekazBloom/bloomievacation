@@ -25,7 +25,7 @@ On **`projects`**:
 | Field | Meaning |
 |-------|--------|
 | **`annual_accrual_month` / `annual_accrual_day`** | Calendar date when each year’s **new** grant opens. Defaults `1` / `1` (1 January). The year-reset job opens the fund on this date, from the global template for that year. |
-| **`annual_first_use_by_month` / `annual_first_use_by_day`** | Optional. If both set, a fund stays bookable until that **month/day in the following calendar year**, even if its own `valid_to` is earlier (example: 2026 fund with use-by 7 / 1 → bookable until 2027-07-01). If either is null, only `valid_to` counts, which comes from the template. |
+| **`annual_first_use_by_month` / `annual_first_use_by_day`** | Optional. If both set, a fund stays bookable until that **month/day in the following calendar year**, even if its own `valid_to` is earlier (example: 2026 fund with use-by 7 / 1 → bookable until 2027-07-01). If either is null, only `valid_to` counts, which comes from the template. **While two funds are valid on the start date, the request form makes people take days from both** (`requiresSplit`), even when the older one is empty, so setting this blocks requests from people with no days left in it. |
 | **`year_reset_month` / `year_reset_day`** | When days left in **last year's** fund are carried over or given up. With accrual on 1 January and reset on 1 July, leftovers from 2026 are settled on 1 July 2027. |
 
 ## Year reset job
@@ -34,9 +34,9 @@ On **`projects`**:
 
 **1. Open the year** (`open_annual_year`, on the accrual date). Every member gets a fund from the global template whose `grant_year` is the new year:
 
-- Days: what an admin already put on that fund by hand, otherwise the member's yearly total from **Manage members**. **Check those totals first**: if last year's leftovers were typed into the total, they would be granted again.
+- Days: what an admin already put on that fund by hand, otherwise the member's yearly total from **Manage members** (the highest one, if their projects differ). **Check those totals first**: if last year's leftovers were typed into the total, they would be granted again.
 - The new fund becomes the member's `legacy_migration` row, so later edits of the total change the new year. Last year's row becomes a plain `grant` and keeps its days. The template is moved first in the sort order, because saving a member points the legacy row at their first template.
-- Undated "Legacy" funds become last year's.
+- An undated "Legacy" fund becomes last year's.
 - No template for the year: nothing changes and the run answers 500. Create the template and run it again.
 
 **2. Close the old year** (`close_annual_year`, on the reset date). Left = allocated − approved − pending days, worked out at that moment:
@@ -45,7 +45,7 @@ On **`projects`**:
 - **lost**: the old fund shrinks to what was used.
 - **undecided** (policy `ask`, no decision): nothing changes; the person is listed in the result.
 
-Funds are shared across projects, so a person's latest decision on any project counts, and `annual_year_closings` (one row per person and year) makes sure it happens once.
+Funds are shared across projects, so a person's latest decision on any project counts. Without a decision the policies count: `auto_transfer` on any of their projects moves the days, and days are only given up when all of them say `auto_lose`. `annual_year_closings` (one row per person and year) makes sure a year is closed once.
 
 Both steps can be run again safely. A missed date is caught up for 31 days, which is also how long a late decision still counts.
 
@@ -79,6 +79,6 @@ Apply migrations in order, including:
 - `supabase/migrations/015_backfill_missing_annual_grant_allocations.sql` — inserts missing **`leave_request_grant_allocations`** for annual requests (single eligible grant on start date, else legacy pool, else latest grant by `valid_from`).
 - `supabase/migrations/016_dedupe_religious_holiday_leave_requests.sql` — removes duplicate auto-logged **`Religious holiday:`** rows per user/day/reason (keeps oldest); fixes triple global `religious_leave_used` when a user was on multiple projects before the sync fix.
 - `supabase/migrations/017_user_annual_fund_definition_assignments.sql` — **`user_annual_fund_definition_assignments`**: global (user × fund template) assignments; legacy grant metadata still syncs from the primary template (first by sort order + label) on every project.
-- `supabase/migrations/039_annual_year_reset.sql` — `open_annual_year`, `close_annual_year` and `annual_year_closings`. Run it before deploying the code that calls them.
+- `supabase/migrations/039_annual_year_reset.sql` — `open_annual_year`, `close_annual_year` and `annual_year_closings`. Until it has run, a step that is due in `/api/cron/year-reset` fails (500) and changes nothing.
 
 Deploy app code that references **`annual_fund_definitions`** and the global API only after **014** is applied (after **013** on fresh installs).
