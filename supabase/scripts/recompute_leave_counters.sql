@@ -13,10 +13,9 @@
 --     annual_leave_used, sick_leave_used, religious_leave_used
 --       = all approved working days of that type for the person.
 --
--- project_members counters are NOT touched. Their annual_leave_used belongs to
--- the yearly reset: runYearResetForProject reads it to work out how many days
--- carry over, then zeroes it and opens the new year's fund. Rewriting it here
--- would do half of a reset without the carry-over.
+-- project_members counters are NOT touched. Their annual_leave_used counts only
+-- the current year: open_annual_year (039_annual_year_reset.sql) starts it over
+-- when the new year's fund opens.
 --
 -- Totals (*_total, annual_leave_carried_over), annual funds and allocations are
 -- not touched, so no other trigger fires. It is one statement, so it either

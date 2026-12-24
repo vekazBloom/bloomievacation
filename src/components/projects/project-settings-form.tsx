@@ -152,8 +152,8 @@ export function ProjectSettingsForm({ project }: { project: ProjectRow }) {
           </div>
         </div>
         <p className="text-xs text-muted-foreground">
-          Each year on this date a new annual fund opens (after the year-reset job runs). Defaults match
-          January 1 if unchanged.
+          Each year on this date a new annual fund opens, from the global fund template for that year.
+          Defaults match January 1 if unchanged.
         </p>
 
         <div className="grid gap-4 md:grid-cols-2">

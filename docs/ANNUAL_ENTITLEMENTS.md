@@ -5,7 +5,7 @@ This app models **annual leave** as one or more **entitlement grants** per proje
 - **`grant_year`**: which accrual year the pool belongs to (nullable on legacy rows).
 - **`days_allocated`**: how many working days that pool may fund.
 - **`valid_from` / `valid_to`**: the window in which the **start date** of a request may draw from that pool (inclusive date strings, `YYYY-MM-DD`).
-- **`source`**: `legacy_migration` (pre-feature backfill), `grant` (opened by the year-reset job), or `carryover` (reserved for future use).
+- **`source`**: `legacy_migration` (the current fund: its days follow the member's yearly total), `grant` (any other fund, past years included), or `carryover` (not used).
 - **`definition_id`** (optional): links a grant to an **`annual_fund_definitions`** row so label and validity follow a shared template across the whole app.
 
 When a member requests annual leave, the API stores **`leave_request_grant_allocations`**: rows `(leave_request_id, grant_id, working_days)` so consumption is tracked **per fund**. Pending and approved allocations both reserve balance.
@@ -24,17 +24,36 @@ On **`projects`**:
 
 | Field | Meaning |
 |-------|--------|
-| **`annual_accrual_month` / `annual_accrual_day`** | Calendar date when each year’s **new** grant opens. Defaults `1` / `1` (1 January). The year-reset job uses this to set each new grant’s `valid_from` and to cap overlapping legacy grants. |
-| **`annual_first_use_by_month` / `annual_first_use_by_day`** | Optional. If both set, each new yearly grant gets `valid_to` on that **month/day in the following calendar year** (example: accrual 2026-01-01 with use-by 7 / 1 → fund expires 2027-07-01). If either is null, new grants get **no** automatic `valid_to`. |
-| **`year_reset_month` / `year_reset_day`** | When the **carry-over / balance reset** job runs (`runYearResetJobs`): clears `annual_leave_used`, applies carry-over rules on `project_members`, and opens the new yearly grant as above. |
+| **`annual_accrual_month` / `annual_accrual_day`** | Calendar date when each year’s **new** grant opens. Defaults `1` / `1` (1 January). The year-reset job opens the fund on this date, from the global template for that year. |
+| **`annual_first_use_by_month` / `annual_first_use_by_day`** | Optional. If both set, a fund stays bookable until that **month/day in the following calendar year**, even if its own `valid_to` is earlier (example: 2026 fund with use-by 7 / 1 → bookable until 2027-07-01). If either is null, only `valid_to` counts, which comes from the template. |
+| **`year_reset_month` / `year_reset_day`** | When days left in **last year's** fund are carried over or given up. With accrual on 1 January and reset on 1 July, leftovers from 2026 are settled on 1 July 2027. |
 
 ## Year reset job
 
-`runYearResetForProject` (see `src/lib/carry-over/process.ts`) still updates **`project_members`**. After that, `openAnnualGrantAfterYearReset` (`src/lib/leave/grant-year-reset.ts`):
+`/api/cron/year-reset` (GET or POST, `Authorization: Bearer $CRON_SECRET`) is meant to run **daily**. It is **not scheduled** yet. Dates are UTC. The rules are in `src/lib/carry-over/schedule.ts` (when) and `supabase/migrations/039_annual_year_reset.sql` (what); each step is one transaction per project.
 
-1. Inserts a **`grant`** row for `resetYear` if missing, with `days_allocated = annual_leave_total + carriedOver` (post-policy amounts).
-2. Caps **`legacy_migration`** grants so `valid_to` is the day **before** the new accrual date (stops legacy overlap with the new fund).
-3. Caps prior-year **`grant`** rows that still have `valid_to IS NULL`.
+**1. Open the year** (`open_annual_year`, on the accrual date). Every member gets a fund from the global template whose `grant_year` is the new year:
+
+- Days: what an admin already put on that fund by hand, otherwise the member's yearly total from **Manage members**. **Check those totals first**: if last year's leftovers were typed into the total, they would be granted again.
+- The new fund becomes the member's `legacy_migration` row, so later edits of the total change the new year. Last year's row becomes a plain `grant` and keeps its days. The template is moved first in the sort order, because saving a member points the legacy row at their first template.
+- Undated "Legacy" funds become last year's.
+- No template for the year: nothing changes and the run answers 500. Create the template and run it again.
+
+**2. Close the old year** (`close_annual_year`, on the reset date). Left = allocated − approved − pending days, worked out at that moment:
+
+- **transferred**: the days move. The old fund shrinks to what was used and the new fund grows through `annual_leave_carried_over`.
+- **lost**: the old fund shrinks to what was used.
+- **undecided** (policy `ask`, no decision): nothing changes; the person is listed in the result.
+
+Funds are shared across projects, so a person's latest decision on any project counts, and `annual_year_closings` (one row per person and year) makes sure it happens once.
+
+Both steps can be run again safely. A missed date is caught up for 31 days, which is also how long a late decision still counts.
+
+Members listed as `needs_review` (leave not charged to any fund, or a fund for the new year without a template) and `joined_this_year` are left for an admin.
+
+**Preview:** `?dryRun=1` returns the same report and writes nothing; `?dryRun=1&date=2027-01-01` looks ahead.
+
+`/api/cron/carry-over-warnings` asks people without a decision 14 days before the reset, about the year that reset closes. It also has to run daily.
 
 ## Requests and validation
 
@@ -48,7 +67,7 @@ On **`projects`**:
 - **Project settings** (admins): an **Upcoming** panel recalculates as you edit month/day fields; **Annual fund definitions (global)** to create/edit shared templates; and a **Team annual funds** table with **Edit** per row (`PATCH /api/projects/[slug]/annual-grants/[grantId]`) to attach a definition and set **allocated working days** (cannot go below pending+approved allocations). Legacy rows: changing days updates **`project_members.annual_leave_total`** so the pool matches **Manage members** (trigger keeps `days_allocated` in sync).
 - **Manage members**: role, **annual fund** (legacy link to a definition), and leave totals. Saving applies the selected definition to the member’s legacy grant when changed.
 
-These UI elements follow the same calendar rules as this document. The automated year-reset **job** still runs only on the configured reset date (`year_reset_month` / `year_reset_day`).
+These UI elements follow the same calendar rules as this document.
 
 ## Migrations
 
@@ -60,5 +79,6 @@ Apply migrations in order, including:
 - `supabase/migrations/015_backfill_missing_annual_grant_allocations.sql` — inserts missing **`leave_request_grant_allocations`** for annual requests (single eligible grant on start date, else legacy pool, else latest grant by `valid_from`).
 - `supabase/migrations/016_dedupe_religious_holiday_leave_requests.sql` — removes duplicate auto-logged **`Religious holiday:`** rows per user/day/reason (keeps oldest); fixes triple global `religious_leave_used` when a user was on multiple projects before the sync fix.
 - `supabase/migrations/017_user_annual_fund_definition_assignments.sql` — **`user_annual_fund_definition_assignments`**: global (user × fund template) assignments; legacy grant metadata still syncs from the primary template (first by sort order + label) on every project.
+- `supabase/migrations/039_annual_year_reset.sql` — `open_annual_year`, `close_annual_year` and `annual_year_closings`. Run it before deploying the code that calls them.
 
 Deploy app code that references **`annual_fund_definitions`** and the global API only after **014** is applied (after **013** on fresh installs).

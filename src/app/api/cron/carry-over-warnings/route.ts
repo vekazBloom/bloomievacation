@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { sendCarryOverWarnings } from '@/lib/carry-over/process';
+import { sendCarryOverWarnings } from '@/lib/carry-over/warnings';
 import { isAuthorizedCronRequest } from '@/lib/cron/auth';
 import { createServiceClient } from '@/lib/supabase/server';
 
@@ -14,3 +14,6 @@ export async function POST(request: NextRequest) {
   const result = await sendCarryOverWarnings(service);
   return NextResponse.json(result);
 }
+
+/** Vercel Cron calls GET with the same `Authorization: Bearer <CRON_SECRET>` header. */
+export const GET = POST;

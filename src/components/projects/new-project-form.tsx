@@ -287,7 +287,7 @@ export function NewProjectForm() {
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
-            Annual balances reset on this date each year.
+            On this date, days left in last year&apos;s fund are carried over or given up.
           </p>
 
           <div className="space-y-2">
